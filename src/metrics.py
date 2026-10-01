@@ -94,6 +94,27 @@ def ssim_pairs(imgs_a, imgs_b, desc="SSIM"):
     return out, ms
 
 
+def upper_pairs(n):
+    """N장 사진의 모든 쌍 (i < j) 번호. 돌려주는 값: (i 배열, j 배열)"""
+    return np.triu_indices(n, k=1)
+
+
+def fill_symmetric(n, vals):
+    """모든 쌍 (i < j)의 값으로 (N, N) 대칭 행렬을 만든다. 대각선(자기 자신)은 1."""
+    S = np.eye(n)
+    i, j = upper_pairs(n)
+    S[i, j] = vals
+    S[j, i] = vals
+    return S
+
+
+def ssim_matrix(imgs, desc="SSIM 모든 쌍"):
+    """N장 사진의 모든 쌍 SSIM 행렬 (안내서 방식 임계값 계산용). 돌려주는 값: (행렬, 쌍당 시간(밀리초))"""
+    i, j = upper_pairs(len(imgs))
+    vals, ms = ssim_pairs([imgs[k] for k in i], [imgs[k] for k in j], desc=desc)
+    return fill_symmetric(len(imgs), vals), ms
+
+
 # ---------------------------------------------------------------
 # LPIPS (1 − LPIPS 를 유사도로 사용)
 # ---------------------------------------------------------------
@@ -143,3 +164,9 @@ class LpipsSim:
                 self.torch.cuda.synchronize()
         ms = 1000 * (time.perf_counter() - t0) / max(n, 1)
         return out, ms
+
+    def matrix(self, imgs, batch_size=64, desc="1−LPIPS 모든 쌍"):
+        """N장 사진의 모든 쌍 1−LPIPS 행렬. 돌려주는 값: (행렬, 쌍당 시간(밀리초))"""
+        i, j = upper_pairs(len(imgs))
+        vals, ms = self([imgs[k] for k in i], [imgs[k] for k in j], batch_size=batch_size, desc=desc)
+        return fill_symmetric(len(imgs), vals), ms

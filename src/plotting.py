@@ -33,8 +33,19 @@ def setup_korean_font():
             print("[경고] 한글 글꼴 설치 실패. 그래프의 한글이 네모로 보일 수 있습니다.")
             return
     font_manager.fontManager.addfont(str(NANUM_PATH))
-    plt.rcParams["font.family"] = font_manager.FontProperties(fname=str(NANUM_PATH)).get_name()
+    nanum = font_manager.FontProperties(fname=str(NANUM_PATH)).get_name()
+    # 나눔고딕에 없는 글자는 DejaVu Sans로 대신 그림
+    plt.rcParams["font.family"] = [nanum, "DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False  # 음수 기호 깨짐 방지
+
+
+def label(text):
+    """그래프에 들어가는 글자(제목·범례·축 이름)는 반드시 이 함수를 거친다.
+
+    나눔고딕에는 수학 빼기 기호 '−'(U+2212)가 없어 네모로 깨지므로 일반 '-'로 바꾼다.
+    (예: '1−LPIPS' → '1-LPIPS')
+    """
+    return str(text).replace("−", "-")
 
 
 def style_axes(ax):

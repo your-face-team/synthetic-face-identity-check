@@ -128,16 +128,20 @@ def sample_impostor_pairs(person_ids, valid_idx, n_pairs, seed=SEED):
 # ---------------------------------------------------------------
 # 안내서 방식 임계값 (실험 ①, ④에서 사용)
 # ---------------------------------------------------------------
-def guide_threshold(sim_matrix, n_splits=100, q=0.99, seed=SEED, return_values=False):
-    """안내서 방식 임계값 (안내서 p.97, 설계서 A절).
+def guide_threshold(sim_matrix, groups=None, n_splits=100, q=0.99, seed=SEED, return_values=False):
+    """안내서 방식 임계값 (안내서 p.97, 설계서 A절·C절).
 
-    원본 N장을 무작위로 50:50 나누고, 두 그룹 사이 '모든 쌍'의 유사도를 구한다.
+    원본 N장을 50:50으로 나누고, 두 그룹 사이 '모든 쌍'의 유사도를 구한다.
     이를 n_splits번 반복해 나온 값을 모두 모은 뒤 q분위수(기본 99%)를 임계값으로 한다.
     ("모든 쌍을 모은다"는 설계서에 명시한 우리 해석)
 
     - sim_matrix: (N, N) 대칭 유사도 행렬 (클수록 비슷함). 쌍마다 한 번만 계산해 두고
       분할마다 필요한 부분만 꺼내 쓰므로 계산이 빠르다.
-      N이 홀수면 한쪽 그룹이 1장 더 많다.
+    - groups: 사진마다의 사람 이름(또는 번호).
+        · 주면 '사람 단위 분할': 사람들을 50:50으로 나눠 두 그룹에 같은 사람이 없게 함
+          (→ 다른 사람끼리의 유사도만 모임. 실험 ①의 주 결과)
+        · None이면 '사진 단위 무작위 분할' (실험 ①의 민감도 확인)
+      그룹(또는 사진) 수가 홀수면 한쪽이 하나 더 많다.
     - return_values=True면 (임계값, 모은 값 배열)을 돌려준다.
     """
     S = np.asarray(sim_matrix, dtype=np.float64)
@@ -145,10 +149,22 @@ def guide_threshold(sim_matrix, n_splits=100, q=0.99, seed=SEED, return_values=F
         raise ValueError(f"정사각 유사도 행렬이 필요함: {S.shape}")
     n = S.shape[0]
     rng = np.random.default_rng(seed)
+    if groups is not None:
+        groups = np.asarray(groups)
+        if len(groups) != n:
+            raise ValueError(f"groups 길이({len(groups)})가 행렬 크기({n})와 다름")
+        uniq = np.unique(groups)
+        if len(uniq) < 2:
+            raise ValueError("사람 단위 분할에는 2명 이상이 필요함")
     values = []
     for _ in range(n_splits):
-        perm = rng.permutation(n)
-        a, b = perm[: n // 2], perm[n // 2:]
+        if groups is None:
+            perm = rng.permutation(n)
+            a, b = perm[: n // 2], perm[n // 2:]
+        else:
+            g = rng.permutation(uniq)
+            in_a = np.isin(groups, g[: len(g) // 2])
+            a, b = np.where(in_a)[0], np.where(~in_a)[0]
         values.append(S[np.ix_(a, b)].ravel())
     values = np.concatenate(values)
     thr = float(np.quantile(values, q))
