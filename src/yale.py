@@ -60,6 +60,11 @@ YALEB_RE = re.compile(r"(yaleB\d+)_(P(\d{2})A([+-]\d{3})E([+-]\d{2}))", re.I)
 # 표준 조명 Subset 경계 (θ를 반올림한 정수 기준 상한)
 SUBSET_UPPER = [(1, 12), (2, 25), (3, 50), (4, 77)]
 SUBSET_RANGE = {1: "0~12°", 2: "13~25°", 3: "26~50°", 4: "51~77°", 5: "78° 이상"}
+# 문헌 표준 분류에 맞추기 위한 예외 (설계서 C절, I절 변경 기록)
+# A±035E+40은 공식으로 θ=51.1°지만, 문헌의 표준 Subset 구성(위치 수 7·12·12·14·19)은 이 두 위치를 Subset3에 넣는다.
+SUBSET_OVERRIDE = {(35, 40): 3, (-35, 40): 3}
+# 기준 사진(A+000E+00)을 Subset1에서 뺀 뒤의 표준 위치 수
+STANDARD_SUBSET_COUNTS = {1: 6, 2: 12, 3: 12, 4: 14, 5: 19}
 
 
 def lighting_theta(azimuth, elevation):
@@ -75,6 +80,13 @@ def lighting_subset(theta):
         if t <= upper:
             return s
     return 5
+
+
+def subset_of(azimuth, elevation):
+    """조명 위치(A, E)의 Subset. 공식(θ 반올림 후 구간) + 문헌 표준 분류 예외(SUBSET_OVERRIDE)."""
+    if (azimuth, elevation) in SUBSET_OVERRIDE:
+        return SUBSET_OVERRIDE[(azimuth, elevation)]
+    return lighting_subset(lighting_theta(azimuth, elevation))
 
 
 def parse_yaleb(root):
@@ -93,7 +105,7 @@ def parse_yaleb(root):
         theta = lighting_theta(a, e)
         rows.append({
             "path": p, "person": m.group(1).lower(), "key": m.group(2).upper(),
-            "pose": int(m.group(3)), "A": a, "E": e, "theta": theta, "subset": lighting_subset(theta),
+            "pose": int(m.group(3)), "A": a, "E": e, "theta": theta, "subset": subset_of(a, e),
         })
     df = pd.DataFrame(rows).drop_duplicates(["person", "key"]).reset_index(drop=True)
     return df, skipped
