@@ -1,0 +1,10 @@
+insightface
+onnxruntime-gpu
+lpips
+scikit-image
+faiss-cpu
+opencv-python
+pandas
+matplotlib
+tqdm
+scikit-learn
