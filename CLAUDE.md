@@ -18,6 +18,14 @@
 - `emb/` — 추출한 임베딩 (커밋 금지)
 - `results/` — 실험 결과 (커밋 금지)
 
+## Colab 환경 메모
+- 확인된 환경: Python 3.13, CUDA 12.8, Tesla T4
+- `onnxruntime-gpu`는 **1.22.0으로 고정**한다. 1.30 등 최신 버전은 CUDA 13용이라 Colab에서 GPU를 못 쓰고 CPU로 넘어간다.
+- `requirements.txt`로 설치하면 CPU용 `onnxruntime`이 함께 깔려 충돌하므로, `setup_colab.sh`에서 둘 다 지운 뒤 `onnxruntime-gpu==1.22.0`만 다시 설치한다.
+- onnxruntime(insightface)을 쓰는 코드에서는 **torch를 먼저 import**해야 `CUDAExecutionProvider`가 정상 작동한다.
+- pip 설치 후 나오는 protobuf 버전 충돌 경고는 쓰지 않는 패키지 관련이라 무시해도 된다.
+- 환경 준비는 `notebooks/00_setup.ipynb` 실행 → 마지막 줄 "환경 OK" 확인 (`src/check_env.py`).
+
 ## 규칙
 - 데이터·임베딩·이미지(`*.npy`, `*.zip`, `*.jpg`, `*.png` 등)는 절대 커밋하지 않는다.
 - 실행 환경은 Google Colab T4 GPU 기준으로 작성한다. 코드는 로컬에서 작성 후 GitHub를 통해 Colab으로 옮긴다.
