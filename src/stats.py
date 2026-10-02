@@ -169,3 +169,21 @@ def guide_threshold(sim_matrix, groups=None, n_splits=100, q=0.99, seed=SEED, re
     values = np.concatenate(values)
     thr = float(np.quantile(values, q))
     return (thr, values) if return_values else thr
+
+
+# ---------------------------------------------------------------
+# 건수가 적은 비율의 정확한 신뢰구간
+# ---------------------------------------------------------------
+def clopper_pearson(k, n, alpha=0.05):
+    """n건 중 k건일 때 비율의 정확한(Clopper-Pearson) 95% 신뢰구간. 돌려주는 값: (하한, 상한)
+
+    0건이나 전부일 때 부트스트랩 구간은 [0, 0]처럼 폭이 0으로 무너지므로, 건수가 적은 점검 묶음에는 이 구간을 쓴다.
+    예) 40건 중 0건 → (0, 0.088): '유출이 없다'가 아니라 '있어도 8.8% 이하일 가능성이 높다'는 뜻
+    """
+    from scipy.stats import beta
+
+    if n == 0:
+        return float("nan"), float("nan")
+    lo = 0.0 if k == 0 else float(beta.ppf(alpha / 2, k, n - k + 1))
+    hi = 1.0 if k == n else float(beta.ppf(1 - alpha / 2, k + 1, n - k))
+    return lo, hi
