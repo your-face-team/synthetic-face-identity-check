@@ -50,3 +50,8 @@
 - 얼굴 이미지를 결과물에 저장하거나 출력할 때는 항상 사용자에게 먼저 확인한다.
 - 그래프의 제목·범례·축 라벨 등 모든 글자는 `src/plotting.py`의 `label()` 헬퍼를 거친다 (나눔고딕에 없는 '−' 기호 깨짐 방지).
 - 이 저장소 폴더 밖의 파일은 건드리지 않는다.
+- **로컬 테스트는 저장소 안 `.venv`에서만, 전역 Python 설치 금지.**
+  - 만들기: `python -m venv .venv` → `.venv/Scripts/python -m pip install -r requirements-local.txt` (`.venv`는 전역 패키지를 보지 않는 격리 환경)
+  - pip·python은 항상 `.venv/Scripts/python -m pip ...`처럼 **.venv 경로를 직접** 써서 실행한다 (그냥 `pip`/`python`은 전역 Python을 가리킬 수 있음).
+  - 모델 가중치 등 내려받는 파일은 홈 폴더가 아니라 `.venv` 안에 둔다 (예: `TORCH_HOME=.venv/torch_home`).
+  - 셸 스크립트(`setup_colab.sh` 등)를 로컬에서 시험할 때는 복사본의 `pip`/`python` 호출을 가짜 스크립트의 절대 경로로 바꿔 실제 pip가 실행되지 않게 한다. `PIP_`로 시작하는 환경변수는 pip가 옵션으로 읽으므로 쓰지 않는다.

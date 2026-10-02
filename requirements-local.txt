@@ -1,0 +1,17 @@
+﻿# 로컬 테스트 전용 패키지 (저장소 안 .venv에만 설치. 전역 Python 설치 금지)
+# 설치: python -m venv .venv  →  .venv/Scripts/python -m pip install -r requirements-local.txt
+# insightface는 Windows에서 빌드가 어려워 설치하지 않음 (테스트에서는 가짜 모델 사용). 실제 실행은 Colab.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+numpy
+opencv-python
+pillow
+scikit-image
+scikit-learn
+pandas
+matplotlib
+tqdm
+lpips
+onnxruntime
+websocket-client
