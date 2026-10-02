@@ -159,7 +159,7 @@ KPS_COLS = [f"kps_{a}{k}" for k in range(5) for a in ("x", "y")]
 BBOX_COLS = ["bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2"]
 
 
-def embed_images(paths, app, root=None, batch_size=128, keep_crops=True, desc="얼굴 임베딩"):
+def embed_images(paths, app, root=None, batch_size=128, keep_crops=True, desc="얼굴 임베딩", aligned_fallback=False):
     """여러 장의 사진에서 얼굴을 찾아 신원 임베딩을 만든다.
 
     매개변수
@@ -167,11 +167,14 @@ def embed_images(paths, app, root=None, batch_size=128, keep_crops=True, desc="�
     - root: 메타 정보에 경로를 이 폴더 기준 상대 경로로 기록 (없으면 전체 경로)
     - batch_size: 신원 임베딩을 한 번에 계산할 얼굴 수 (GPU 효율)
     - keep_crops: 정렬 크롭을 메모리에 남길지 여부 (사진 수가 많으면 메모리를 많이 씀)
+    - aligned_fallback: True면, 검출에 끝내 실패했지만 이미 112×112로 정렬된 사진은
+      사진을 그대로 정렬 크롭으로 써서 임베딩한다 (설계서 E절, IDiff-Face 합성 이미지용).
+      이 경우 detected=False, aligned_fallback=True로 표시하고 나이는 추정하지 않는다.
 
     돌려주는 값: (임베딩, 크롭, 메타, 처리시간)
-    - 임베딩: (N, 512) float32, 길이 1로 정규화. 검출 실패한 행은 NaN
+    - 임베딩: (N, 512) float32, 길이 1로 정규화. 검출 실패한 행은 NaN (대체 사용 행 제외)
     - 크롭  : (N, 112, 112, 3) uint8 RGB. 검출 실패한 행은 0. keep_crops=False면 None
-    - 메타  : DataFrame (경로, 검출 성공 여부, 재시도 여부, 검출 점수, 추정 나이, 상자·5점 좌표)
+    - 메타  : DataFrame (경로, 검출 성공 여부, 재시도 여부, 대체 사용 여부, 검출 점수, 추정 나이, 상자·5점 좌표)
     - 처리시간: 단계별 장당 평균 시간(밀리초) dict
     """
     from insightface.app.common import Face
@@ -205,6 +208,7 @@ def embed_images(paths, app, root=None, batch_size=128, keep_crops=True, desc="�
             "path": p.relative_to(root).as_posix() if root else str(p),
             "detected": False,
             "retried": False,
+            "aligned_fallback": False,
             "det_score": np.nan,
             "age": np.nan,
             **{c: np.nan for c in BBOX_COLS + KPS_COLS},
@@ -221,6 +225,15 @@ def embed_images(paths, app, root=None, batch_size=128, keep_crops=True, desc="�
         found = detect_with_retry(app, img)
         t["detect"] += time.perf_counter() - t0
         if found is None:
+            if aligned_fallback and img.shape[:2] == (CROP_SIZE, CROP_SIZE):
+                # 이미 정렬된 112×112 사진: 사진 그대로를 정렬 크롭으로 사용해 임베딩만 계산
+                row["aligned_fallback"] = True
+                if keep_crops:
+                    crops[i] = img[:, :, ::-1]
+                pending_idx.append(i)
+                pending_crops.append(img)
+                if len(pending_idx) >= batch_size:
+                    flush()
             rows.append(row)
             continue
 
@@ -249,13 +262,15 @@ def embed_images(paths, app, root=None, batch_size=128, keep_crops=True, desc="�
     meta = pd.DataFrame(rows)
 
     n_ok = int(meta["detected"].sum())
+    n_fallback = int(meta["aligned_fallback"].sum())
     timing = {
         "n_images": n,
         "n_detected": n_ok,
+        "n_aligned_fallback": n_fallback,
         "load_ms_per_image": 1000 * t["load"] / max(n, 1),
         "detect_ms_per_image": 1000 * t["detect"] / max(n, 1),  # 재시도 시간 포함
         "age_ms_per_face": 1000 * t["age"] / max(n_ok, 1),
-        "embed_ms_per_face": 1000 * t["embed"] / max(n_ok, 1),
+        "embed_ms_per_face": 1000 * t["embed"] / max(n_ok + n_fallback, 1),
         "embed_batch_size": batch_size,
         "environment": env_info(),  # 어떤 환경에서 만든 임베딩인지 기록
     }
@@ -290,7 +305,8 @@ def _merge_timing(parts):
     """부분별 처리 시간을 사진 수로 가중 평균해 하나로 합친다."""
     n_img = sum(t["n_images"] for t in parts)
     n_det = sum(t["n_detected"] for t in parts)
-    merged = {"n_images": n_img, "n_detected": n_det, "embed_batch_size": parts[0]["embed_batch_size"]}
+    merged = {"n_images": n_img, "n_detected": n_det, "embed_batch_size": parts[0]["embed_batch_size"],
+              "n_aligned_fallback": sum(t.get("n_aligned_fallback", 0) for t in parts)}
     # 부분마다 실행 환경이 다를 수 있으므로(세션이 바뀌며 이어서 계산한 경우) 서로 다른 환경을 모두 기록
     envs = []
     for t in parts:
@@ -300,18 +316,21 @@ def _merge_timing(parts):
     merged["environment"] = envs[0] if len(envs) == 1 else envs
     for k in ("load_ms_per_image", "detect_ms_per_image"):
         merged[k] = sum(t[k] * t["n_images"] for t in parts) / max(n_img, 1)
-    for k in ("age_ms_per_face", "embed_ms_per_face"):
-        merged[k] = sum(t[k] * t["n_detected"] for t in parts) / max(n_det, 1)
+    merged["age_ms_per_face"] = sum(t["age_ms_per_face"] * t["n_detected"] for t in parts) / max(n_det, 1)
+    n_emb = [t["n_detected"] + t.get("n_aligned_fallback", 0) for t in parts]
+    merged["embed_ms_per_face"] = sum(t["embed_ms_per_face"] * k for t, k in zip(parts, n_emb)) / max(sum(n_emb), 1)
     return merged
 
 
-def embed_in_chunks(paths, app_loader, root, save_dir, prefix, chunk_size=10_000, batch_size=128, desc="임베딩"):
+def embed_in_chunks(paths, app_loader, root, save_dir, prefix, chunk_size=10_000, batch_size=128, desc="임베딩",
+                    **embed_kwargs):
     """사진을 chunk_size장씩 나눠 임베딩하고, 부분마다 save_dir에 저장한다.
 
     - 이미 끝난 부분은 건너뛰므로, 세션이 끊겨도 다시 실행하면 이어서 진행된다.
     - 모든 부분이 끝나면 하나로 합쳐 <prefix>_emb.npy, <prefix>_meta.csv, <prefix>_timing.json을 만들고
       부분 파일은 지운다. 최종 파일이 이미 있고 사진 목록이 같으면 불러오기만 한다.
     - app_loader: 얼굴인식 모델을 불러오는 함수 (계산할 부분이 있을 때만 한 번 호출)
+    - embed_kwargs: embed_images에 그대로 넘길 추가 옵션 (예: aligned_fallback=True)
 
     돌려주는 값: (임베딩, 메타, 처리시간, 불러왔는지 여부)
     """
@@ -350,7 +369,7 @@ def embed_in_chunks(paths, app_loader, root, save_dir, prefix, chunk_size=10_000
         if app is None:
             app = app_loader()
         emb, _, meta, timing = embed_images(paths[s:e], app, root=root, batch_size=batch_size,
-                                            keep_crops=False, desc=f"{desc} {c + 1}/{n_chunks}")
+                                            keep_crops=False, desc=f"{desc} {c + 1}/{n_chunks}", **embed_kwargs)
         np.save(f_emb, emb)
         meta.to_csv(f_meta, index=False)
         f_time.write_text(json.dumps(timing, ensure_ascii=False, indent=2), encoding="utf-8")

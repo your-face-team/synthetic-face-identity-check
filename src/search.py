@@ -10,7 +10,7 @@ import numpy as np
 from tqdm.auto import tqdm
 
 
-def nearest(queries, gallery, batch_size=1024, device=None, desc="최근접 검색"):
+def nearest(queries, gallery, batch_size=1024, device=None, desc="최근접 검색", topk=1):
     """질의마다 검색 대상 중 최근접(가장 높은 유사도) 사진과, 검색 대상 전체와의 평균 유사도를 구한다.
 
     - queries: (Q, 512) 정규화된 임베딩
@@ -19,6 +19,7 @@ def nearest(queries, gallery, batch_size=1024, device=None, desc="최근접 검�
       - max_sim : (Q,) 최근접 유사도
       - argmax  : (Q,) 최근접 사진의 번호 (gallery 안에서의 위치)
       - mean_sim: (Q,) 검색 대상 전체와의 평균 유사도 (실험 ③에서 '원본 전체 평균' 판정에 사용)
+      - topk_sim, topk_idx: (Q, topk) 유사도 상위 topk장의 점수와 번호 (topk > 1일 때만)
       - seconds : 검색에 걸린 시간 (초)
     """
     import torch
@@ -33,6 +34,9 @@ def nearest(queries, gallery, batch_size=1024, device=None, desc="최근접 검�
     max_sim = np.empty(len(q_all), dtype=np.float32)
     argmax = np.empty(len(q_all), dtype=np.int64)
     mean_sim = np.empty(len(q_all), dtype=np.float32)
+    if topk > 1:
+        topk_sim = np.empty((len(q_all), topk), dtype=np.float32)
+        topk_idx = np.empty((len(q_all), topk), dtype=np.int64)
     if device == "cuda":
         torch.cuda.synchronize()
     t0 = time.perf_counter()
@@ -44,6 +48,13 @@ def nearest(queries, gallery, batch_size=1024, device=None, desc="최근접 검�
             max_sim[s:s + len(q)] = best.cpu().numpy()
             argmax[s:s + len(q)] = idx.cpu().numpy()
             mean_sim[s:s + len(q)] = (q @ g_mean).cpu().numpy()
+            if topk > 1:
+                v, ix = sims.topk(topk, dim=1)  # 유사도 높은 순
+                topk_sim[s:s + len(q)] = v.cpu().numpy()
+                topk_idx[s:s + len(q)] = ix.cpu().numpy()
     if device == "cuda":
         torch.cuda.synchronize()
-    return {"max_sim": max_sim, "argmax": argmax, "mean_sim": mean_sim, "seconds": time.perf_counter() - t0}
+    out = {"max_sim": max_sim, "argmax": argmax, "mean_sim": mean_sim, "seconds": time.perf_counter() - t0}
+    if topk > 1:
+        out.update(topk_sim=topk_sim, topk_idx=topk_idx)
+    return out
