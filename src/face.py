@@ -38,8 +38,13 @@ PROVIDERS = [("CUDAExecutionProvider", CUDA_OPTIONS), "CPUExecutionProvider"]
 DEFAULT_MODULES = ["detection", "recognition", "genderage"]
 
 
+# 이번 실행에서 얼굴인식 모델을 어느 장치로 불러왔는지 ("GPU" / "CPU"). load_app이 정함
+RUN_DEVICE = None
+
+
 def env_info():
     """임베딩을 만든 실행 환경 정보 (임베딩 메타 json에 함께 기록해 나중에 비교할 수 있게)."""
+    import os
     import platform
 
     info = {
@@ -48,6 +53,9 @@ def env_info():
         "torch_cuda": torch.version.cuda,
         "cudnn": torch.backends.cudnn.version() if torch.backends.cudnn.is_available() else None,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        # 실제 실행 장치: CPU에서 잰 처리 시간은 GPU 시간과 비교할 수 없으므로 반드시 기록
+        "execution_device": RUN_DEVICE or ("GPU" if torch.cuda.is_available() else "CPU"),
+        "cpu_threads": os.cpu_count(),
         "cuda_provider_options": CUDA_OPTIONS,
     }
     try:
@@ -63,23 +71,46 @@ def model_providers(app):
     return {name: m.session.get_providers()[0] for name, m in app.models.items()}
 
 
-def load_app(det_size=(640, 640), allowed_modules=DEFAULT_MODULES, require_gpu=True):
-    """insightface buffalo_l을 GPU(CUDA)로 불러오고, 실제로 GPU에서 도는지 확인한다.
+def load_app(det_size=(640, 640), allowed_modules=DEFAULT_MODULES, require_gpu=True, allow_cpu=False):
+    """insightface buffalo_l을 불러오고, 실제로 어느 장치에서 도는지 확인한다.
 
     - allowed_modules: 불러올 모델. 기본은 검출·신원 인식·나이 추정 3개 (None이면 5개 전부)
-    - 준비 직후에는 설정상 CUDA로 보여도, 첫 추론에서 cuDNN 오류가 나면 CPU로 '몰래' 넘어갈 수 있다.
-      그래서 insightface 내장 테스트 사진(t1)으로 한 번 추론한 '뒤' 모든 모델의 실행기를 확인한다.
-      (테스트 사진은 메모리에서만 쓰고 저장·표시하지 않음)
-    - require_gpu=True면 하나라도 CUDA가 아닐 때 오류로 멈춘다.
+    - GPU가 있으면: CUDA로 불러오고, 시험 추론 '후' 모든 모델이 CUDA인지 확인한다.
+      (준비 직후에는 CUDA로 보여도 첫 추론에서 cuDNN 오류가 나면 CPU로 '몰래' 넘어갈 수 있음)
+      require_gpu=True면 하나라도 CUDA가 아닐 때 오류로 멈춘다.
+    - GPU가 없으면: allow_cpu=True일 때만 CPU로 실행한다 (CPU 스레드 = os.cpu_count()). 아니면 오류로 멈춘다.
+      (Colab GPU 사용량 한도 등으로 GPU를 못 쓸 때를 위한 'CPU 모드', 설계서 I절)
+    - 시험 추론에는 insightface 내장 테스트 사진(t1)을 쓰며, 메모리에서만 쓰고 저장·표시하지 않는다.
     """
+    global RUN_DEVICE
+    import os
+
     from insightface.app import FaceAnalysis
     from insightface.data import get_image
 
-    app = FaceAnalysis(name="buffalo_l", allowed_modules=allowed_modules, providers=PROVIDERS)
-    app.prepare(ctx_id=0, det_size=det_size)
+    if torch.cuda.is_available():
+        app = FaceAnalysis(name="buffalo_l", allowed_modules=allowed_modules, providers=PROVIDERS)
+        app.prepare(ctx_id=0, det_size=det_size)
+        RUN_DEVICE = "GPU"
+    else:
+        if not allow_cpu:
+            raise RuntimeError("GPU를 찾을 수 없습니다. 런타임 유형(T4 GPU)을 확인하거나, CPU로 진행하려면 allow_cpu=True로 불러오세요.")
+        import onnxruntime as ort
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = os.cpu_count() or 1  # CPU 코어를 모두 사용 (속도)
+        app = FaceAnalysis(name="buffalo_l", allowed_modules=allowed_modules,
+                           providers=["CPUExecutionProvider"], sess_options=opts)
+        app.prepare(ctx_id=-1, det_size=det_size)  # ctx_id=-1: CPU
+        RUN_DEVICE = "CPU"
+        print(f"[경고] GPU 없음 → CPU 모드로 실행합니다 (CPU 스레드 {opts.intra_op_num_threads}개). "
+              "처리 시간이 GPU보다 훨씬 길고, 측정한 시간은 GPU 시간과 비교할 수 없습니다.")
 
     n_faces = len(app.get(get_image("t1")))  # 시험 추론 (모든 모델이 한 번씩 실행됨)
     providers = model_providers(app)
+    if RUN_DEVICE == "CPU":
+        print(f"얼굴인식 모델 {len(providers)}개 CPU에서 실행 확인 (시험 추론 얼굴 {n_faces}개)")
+        return app
     not_gpu = {k: v for k, v in providers.items() if v != "CUDAExecutionProvider"}
     if not_gpu and require_gpu:
         raise RuntimeError(

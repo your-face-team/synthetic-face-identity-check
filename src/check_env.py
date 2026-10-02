@@ -41,9 +41,11 @@ def section(title):
 section("1. GPU / 버전 정보")
 
 env = face.env_info()
-if not torch.cuda.is_available():
-    problems.append("GPU를 사용할 수 없음 (Colab 메뉴 > 런타임 유형 변경 > T4 GPU 확인)")
-print(f"GPU 이름          : {env['gpu'] or '(GPU를 찾을 수 없음)'}")
+CPU_MODE = not torch.cuda.is_available()
+if CPU_MODE:
+    # GPU가 없으면 CPU 모드로 진행 (실패로 처리하지 않음). GPU가 있는데 CPU로 몰래 넘어가는 경우만 문제로 봄
+    print("GPU 없음 → CPU 모드로 진행 (처리 시간이 GPU보다 훨씬 김)")
+print(f"GPU 이름          : {env['gpu'] or '(GPU 없음)'}")
 print(f"torch CUDA 버전   : {env['torch_cuda']}")
 print(f"cuDNN 버전        : {env['cudnn']}")
 print(f"onnxruntime 버전  : {env['onnxruntime']}")
@@ -63,12 +65,15 @@ section("2. insightface buffalo_l (모델 5개, 시험 추론 후 실행기)")
 app = None
 try:
     # require_gpu=False: 여기서는 멈추지 않고 결과를 모두 출력한 뒤 판정
-    app = face.load_app(allowed_modules=None, require_gpu=False)
+    app = face.load_app(allowed_modules=None, require_gpu=False, allow_cpu=CPU_MODE)
     for name, prov in face.model_providers(app).items():
-        mark = "GPU" if prov == "CUDAExecutionProvider" else "← CPU로 넘어감"
+        if CPU_MODE:
+            mark = "CPU 모드"
+        else:
+            mark = "GPU" if prov == "CUDAExecutionProvider" else "← CPU로 넘어감"
+            if prov != "CUDAExecutionProvider":
+                problems.append(f"insightface '{name}' 모델이 추론 후 {prov}에서 실행됨 (GPU가 있는데 CPU로 넘어감)")
         print(f"  {name:<16}: {prov}  {mark}")
-        if prov != "CUDAExecutionProvider":
-            problems.append(f"insightface '{name}' 모델이 추론 후 {prov}에서 실행됨")
 except Exception as e:
     print(f"buffalo_l 불러오기·추론 실패: {e}")
     problems.append("insightface buffalo_l 불러오기·추론 실패")
@@ -114,4 +119,4 @@ print()
 if problems:
     print("문제 있음: " + "; ".join(problems))
     sys.exit(1)
-print("환경 OK")
+print("환경 OK" + (" (CPU 모드)" if CPU_MODE else ""))

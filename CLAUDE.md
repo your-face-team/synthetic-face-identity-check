@@ -31,6 +31,12 @@
 - onnxruntime(insightface)을 쓰는 코드에서는 **torch를 먼저 import**해야 `CUDAExecutionProvider`가 정상 작동한다.
 - 임베딩 메타(`*_timing.json`)에 실행 환경(torch CUDA, cuDNN, onnxruntime, CUDA 옵션)을 기록한다.
   환경이 바뀐 뒤 기존 임베딩과 섞어 쓸 때는 일관성 확인(같은 사진 재임베딩, 코사인 최소 0.999 이상)을 먼저 한다 (02b 셀 1-1 참고).
+- **CPU 모드** (Colab 무료 GPU 사용량 한도 등으로 GPU에 연결할 수 없을 때, 2026-10-02 도입):
+  `setup_colab.sh`가 GPU가 없으면 CPU용 `onnxruntime`을 설치하고, `check_env.py`는 "GPU 없음 → CPU 모드로 진행"을 출력하며 실패로 보지 않는다.
+  코드에서는 `face.load_app(allow_cpu=True)`로 불러온다 (CPU 스레드 = `os.cpu_count()`). `search.py`·`metrics.py`의 torch 장치는 자동 선택.
+  CPU로 만든 임베딩을 GPU 임베딩과 섞어 쓰기 전에 LFW 200장 일관성 확인(코사인 최소 0.999)을 한다 (03 셀 1-2).
+  임베딩 메타에 `execution_device`(GPU/CPU)가 기록되며, CPU에서 잰 처리 시간은 GPU 시간과 비교할 수 없다고 표시한다.
+  GPU가 **있는데** CPU로 몰래 넘어가는 경우는 여전히 오류로 멈춘다.
 - pip 설치 후 나오는 protobuf 버전 충돌 경고는 쓰지 않는 패키지 관련이라 무시해도 된다.
 - 환경 준비는 `notebooks/00_setup.ipynb` 실행 → 마지막 줄 "환경 OK" 확인 (`src/check_env.py`, 문제가 있으면 종료 코드 1).
 
