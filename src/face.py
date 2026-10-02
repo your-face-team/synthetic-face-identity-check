@@ -29,26 +29,66 @@ EMB_DIM = 512  # 신원 임베딩 차원
 # ---------------------------------------------------------------
 # 모델 불러오기
 # ---------------------------------------------------------------
-def load_app(det_size=(640, 640)):
-    """insightface buffalo_l을 GPU(CUDA)로 불러온다.
+# CUDA 실행 설정
+# cudnn_conv_algo_search="DEFAULT": cuDNN이 합성곱 알고리즘을 '탐색'하지 않고 기본값을 쓰게 함.
+# Colab CUDA 13 + onnxruntime-gpu 1.30에서 탐색(기본 설정)을 하면 인식 모델의 일부 층(Conv_19)이
+# "CUDNN_FE failure 8: HEURISTIC_QUERY_FAILED" 오류로 CPU로 몰래 넘어가는 문제가 있었음 (2026-10-02 확인)
+CUDA_OPTIONS = {"cudnn_conv_algo_search": "DEFAULT"}
+PROVIDERS = [("CUDAExecutionProvider", CUDA_OPTIONS), "CPUExecutionProvider"]
+DEFAULT_MODULES = ["detection", "recognition", "genderage"]
 
-    검출(detection), 신원 인식(recognition), 나이·성별 추정(genderage) 모델만 불러온다.
-    (나머지 랜드마크 모델은 쓰지 않으므로 속도를 위해 제외)
+
+def env_info():
+    """임베딩을 만든 실행 환경 정보 (임베딩 메타 json에 함께 기록해 나중에 비교할 수 있게)."""
+    import platform
+
+    info = {
+        "python": platform.python_version(),
+        "torch": torch.__version__,
+        "torch_cuda": torch.version.cuda,
+        "cudnn": torch.backends.cudnn.version() if torch.backends.cudnn.is_available() else None,
+        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        "cuda_provider_options": CUDA_OPTIONS,
+    }
+    try:
+        import onnxruntime as ort
+        info["onnxruntime"] = ort.__version__
+    except ImportError:
+        info["onnxruntime"] = None
+    return info
+
+
+def model_providers(app):
+    """불러온 모델마다 실제로 쓰는 실행기 목록. 예: {'detection': 'CUDAExecutionProvider', ...}"""
+    return {name: m.session.get_providers()[0] for name, m in app.models.items()}
+
+
+def load_app(det_size=(640, 640), allowed_modules=DEFAULT_MODULES, require_gpu=True):
+    """insightface buffalo_l을 GPU(CUDA)로 불러오고, 실제로 GPU에서 도는지 확인한다.
+
+    - allowed_modules: 불러올 모델. 기본은 검출·신원 인식·나이 추정 3개 (None이면 5개 전부)
+    - 준비 직후에는 설정상 CUDA로 보여도, 첫 추론에서 cuDNN 오류가 나면 CPU로 '몰래' 넘어갈 수 있다.
+      그래서 insightface 내장 테스트 사진(t1)으로 한 번 추론한 '뒤' 모든 모델의 실행기를 확인한다.
+      (테스트 사진은 메모리에서만 쓰고 저장·표시하지 않음)
+    - require_gpu=True면 하나라도 CUDA가 아닐 때 오류로 멈춘다.
     """
     from insightface.app import FaceAnalysis
+    from insightface.data import get_image
 
-    app = FaceAnalysis(
-        name="buffalo_l",
-        allowed_modules=["detection", "recognition", "genderage"],
-        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
-    )
+    app = FaceAnalysis(name="buffalo_l", allowed_modules=allowed_modules, providers=PROVIDERS)
     app.prepare(ctx_id=0, det_size=det_size)
 
-    providers = app.models["recognition"].session.get_providers()
-    if providers[0] == "CUDAExecutionProvider":
-        print("얼굴인식 모델: GPU(CUDA)에서 실행")
+    n_faces = len(app.get(get_image("t1")))  # 시험 추론 (모든 모델이 한 번씩 실행됨)
+    providers = model_providers(app)
+    not_gpu = {k: v for k, v in providers.items() if v != "CUDAExecutionProvider"}
+    if not_gpu and require_gpu:
+        raise RuntimeError(
+            f"GPU가 아닌 실행기로 넘어간 모델이 있습니다: {not_gpu}. "
+            "setup_colab.sh를 다시 실행하고, 그래도 같으면 src/check_env.py 출력을 알려주세요.")
+    if not_gpu:
+        print(f"[경고] GPU가 아닌 실행기로 넘어간 모델: {not_gpu}")
     else:
-        print(f"[경고] 얼굴인식 모델이 GPU가 아닌 {providers[0]}에서 실행됩니다. 처리 시간이 크게 늘어납니다.")
+        print(f"얼굴인식 모델 {len(providers)}개 모두 GPU(CUDA)에서 실행 확인 (시험 추론 얼굴 {n_faces}개)")
     return app
 
 
@@ -217,6 +257,7 @@ def embed_images(paths, app, root=None, batch_size=128, keep_crops=True, desc="�
         "age_ms_per_face": 1000 * t["age"] / max(n_ok, 1),
         "embed_ms_per_face": 1000 * t["embed"] / max(n_ok, 1),
         "embed_batch_size": batch_size,
+        "environment": env_info(),  # 어떤 환경에서 만든 임베딩인지 기록
     }
     return emb, crops, meta, timing
 
@@ -250,6 +291,13 @@ def _merge_timing(parts):
     n_img = sum(t["n_images"] for t in parts)
     n_det = sum(t["n_detected"] for t in parts)
     merged = {"n_images": n_img, "n_detected": n_det, "embed_batch_size": parts[0]["embed_batch_size"]}
+    # 부분마다 실행 환경이 다를 수 있으므로(세션이 바뀌며 이어서 계산한 경우) 서로 다른 환경을 모두 기록
+    envs = []
+    for t in parts:
+        e = t.get("environment")
+        if e not in envs:
+            envs.append(e)
+    merged["environment"] = envs[0] if len(envs) == 1 else envs
     for k in ("load_ms_per_image", "detect_ms_per_image"):
         merged[k] = sum(t[k] * t["n_images"] for t in parts) / max(n_img, 1)
     for k in ("age_ms_per_face", "embed_ms_per_face"):

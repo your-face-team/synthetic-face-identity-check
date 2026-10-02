@@ -1,5 +1,4 @@
 insightface
-onnxruntime-gpu==1.22.0
 lpips
 scikit-image
 faiss-cpu

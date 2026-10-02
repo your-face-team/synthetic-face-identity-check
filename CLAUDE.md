@@ -19,12 +19,20 @@
 - `results/` — 실험 결과 (커밋 금지)
 
 ## Colab 환경 메모
-- 확인된 환경: Python 3.13, CUDA 12.8, Tesla T4
-- `onnxruntime-gpu`는 **1.22.0으로 고정**한다. 1.30 등 최신 버전은 CUDA 13용이라 Colab에서 GPU를 못 쓰고 CPU로 넘어간다.
-- `requirements.txt`로 설치하면 CPU용 `onnxruntime`이 함께 깔려 충돌하므로, `setup_colab.sh`에서 둘 다 지운 뒤 `onnxruntime-gpu==1.22.0`만 다시 설치한다.
+- Colab은 **예고 없이 CUDA 버전이 바뀐다.** 2026-10-01: Python 3.13, CUDA 12.8 / 2026-10-02: CUDA 13.0, cuDNN 9.27. GPU는 Tesla T4.
+- `onnxruntime-gpu`는 `requirements.txt`에 넣지 않고 `setup_colab.sh`가 **torch의 CUDA 주 버전에 맞춰** 설치한다.
+  CUDA 12 → `1.22.0`, CUDA 13 → `1.30.0`, 그 외 → 경고 후 중단 (새 버전이 나오면 맞는 조합을 확인해 추가).
+  설치 전에 CPU용 `onnxruntime`과 기존 `onnxruntime-gpu`를 모두 지운다 (insightface 설치 시 CPU판이 함께 깔려 충돌).
+- CUDA 실행 옵션 `{"cudnn_conv_algo_search": "DEFAULT"}`를 반드시 쓴다 (`src/face.py`의 `PROVIDERS`).
+  없으면 CUDA 13 + 1.30에서 인식 모델 Conv_19가 `CUDNN_FE failure 8: HEURISTIC_QUERY_FAILED`로 CPU로 넘어간다.
+  CUDA 12 + 1.22를 CUDA 13 환경에 쓰면 검출 모델이 cuDNN 오류로 CPU로 넘어간다.
+- **CPU로 '몰래' 넘어가는 문제**: 준비 직후 설정만 보면 CUDA로 보여도 첫 추론에서 CPU로 바뀔 수 있다.
+  그래서 `face.load_app()`은 시험 추론 '후' 모든 모델의 실행기를 확인하고, 하나라도 CPU면 오류로 멈춘다. `check_env.py`도 추론 후 5개 모델을 확인한다.
 - onnxruntime(insightface)을 쓰는 코드에서는 **torch를 먼저 import**해야 `CUDAExecutionProvider`가 정상 작동한다.
+- 임베딩 메타(`*_timing.json`)에 실행 환경(torch CUDA, cuDNN, onnxruntime, CUDA 옵션)을 기록한다.
+  환경이 바뀐 뒤 기존 임베딩과 섞어 쓸 때는 일관성 확인(같은 사진 재임베딩, 코사인 최소 0.999 이상)을 먼저 한다 (02b 셀 1-1 참고).
 - pip 설치 후 나오는 protobuf 버전 충돌 경고는 쓰지 않는 패키지 관련이라 무시해도 된다.
-- 환경 준비는 `notebooks/00_setup.ipynb` 실행 → 마지막 줄 "환경 OK" 확인 (`src/check_env.py`).
+- 환경 준비는 `notebooks/00_setup.ipynb` 실행 → 마지막 줄 "환경 OK" 확인 (`src/check_env.py`, 문제가 있으면 종료 코드 1).
 
 ## 규칙
 - 실험 코드는 `docs/protocol.md`(실험 설계서)를 따른다. 설계와 다르게 구현해야 하면 먼저 사용자에게 묻고, 승인되면 설계서의 변경 기록에 남긴다.
