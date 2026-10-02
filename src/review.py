@@ -24,7 +24,7 @@ LABELS = {"same": "같은 사람", "diff": "다른 사람", "unsure": "판단 �
 # ---------------------------------------------------------------
 # 검토 대상 선정과 층별 가중 추정
 # ---------------------------------------------------------------
-def select_review_sample(cands, score_col="nearest_score", max_all=300, n_top=150, n_random=150, seed=stats.SEED):
+def select_review_sample(cands, score_col="nearest_score", max_all=200, n_top=100, n_random=100, seed=stats.SEED):
     """최종 후보 중 육안 검토할 쌍을 고른다 (설계서 E절).
 
     - 후보가 max_all개 이하면 전부 (층 'all', 가중치 1)
@@ -72,6 +72,27 @@ def stratified_leak_estimate(reviewed, strata, n_candidates, n_total, n_boot=sta
         "n_total": int(n_total), "n_candidates": int(n_candidates),
         "n_reviewed": int(len(reviewed)), "n_leak_reviewed": int(reviewed["leak"].sum()),
     }
+
+
+def majority_needed(n_reviewers):
+    """주 결과 기준: 검토자의 3분의 2 이상(올림)이 "같은 사람"이어야 유출 인정. 2명→2, 3명→2, 4명→3"""
+    return -(-2 * n_reviewers // 3)
+
+
+def fleiss_kappa(table):
+    """Fleiss' kappa (검토자 3명 이상의 일치도).
+
+    table: (쌍 수, 범주 수) — 쌍마다 각 범주를 고른 검토자 수. 모든 쌍의 검토자 수가 같아야 한다.
+    """
+    t = np.asarray(table, dtype=float)
+    n = t.sum(axis=1)
+    if not np.allclose(n, n[0]) or n[0] < 2:
+        raise ValueError("쌍마다 검토자 수가 같고 2명 이상이어야 함")
+    n = n[0]
+    p_j = t.sum(axis=0) / t.sum()                       # 범주별 전체 비율
+    p_i = (np.sum(t ** 2, axis=1) - n) / (n * (n - 1))  # 쌍별 일치도
+    p_bar, p_e = p_i.mean(), np.sum(p_j ** 2)
+    return float((p_bar - p_e) / (1 - p_e)) if p_e < 1 else float("nan")
 
 
 def item_id(*parts, seed=stats.SEED):
