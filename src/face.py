@@ -240,3 +240,83 @@ def crops_from_meta(paths, meta_rows, desc="얼굴 크롭 다시 만들기"):
         img = cv2.imread(str(p))
         out[k] = align_crop(img, kps_from_meta(row))[:, :, ::-1]
     return out
+
+
+# ---------------------------------------------------------------
+# 사진이 많을 때: 나눠서 처리하고 중간 저장 (세션이 끊겨도 이어서)
+# ---------------------------------------------------------------
+def _merge_timing(parts):
+    """부분별 처리 시간을 사진 수로 가중 평균해 하나로 합친다."""
+    n_img = sum(t["n_images"] for t in parts)
+    n_det = sum(t["n_detected"] for t in parts)
+    merged = {"n_images": n_img, "n_detected": n_det, "embed_batch_size": parts[0]["embed_batch_size"]}
+    for k in ("load_ms_per_image", "detect_ms_per_image"):
+        merged[k] = sum(t[k] * t["n_images"] for t in parts) / max(n_img, 1)
+    for k in ("age_ms_per_face", "embed_ms_per_face"):
+        merged[k] = sum(t[k] * t["n_detected"] for t in parts) / max(n_det, 1)
+    return merged
+
+
+def embed_in_chunks(paths, app_loader, root, save_dir, prefix, chunk_size=10_000, batch_size=128, desc="임베딩"):
+    """사진을 chunk_size장씩 나눠 임베딩하고, 부분마다 save_dir에 저장한다.
+
+    - 이미 끝난 부분은 건너뛰므로, 세션이 끊겨도 다시 실행하면 이어서 진행된다.
+    - 모든 부분이 끝나면 하나로 합쳐 <prefix>_emb.npy, <prefix>_meta.csv, <prefix>_timing.json을 만들고
+      부분 파일은 지운다. 최종 파일이 이미 있고 사진 목록이 같으면 불러오기만 한다.
+    - app_loader: 얼굴인식 모델을 불러오는 함수 (계산할 부분이 있을 때만 한 번 호출)
+
+    돌려주는 값: (임베딩, 메타, 처리시간, 불러왔는지 여부)
+    """
+    import json
+    import math
+
+    save_dir = Path(save_dir)
+    save_dir.mkdir(parents=True, exist_ok=True)
+    rel = [Path(p).relative_to(root).as_posix() for p in paths]
+    emb_file = save_dir / f"{prefix}_emb.npy"
+    meta_file = save_dir / f"{prefix}_meta.csv"
+    timing_file = save_dir / f"{prefix}_timing.json"
+
+    # 1) 최종 파일이 이미 있으면 불러오기
+    if emb_file.exists() and meta_file.exists() and timing_file.exists():
+        emb = np.load(emb_file)
+        meta = pd.read_csv(meta_file)
+        if meta["path"].tolist() == rel and emb.shape == (len(rel), EMB_DIM):
+            print(f"Drive에 저장된 임베딩을 불러왔습니다: {emb_file.name} (계산 건너뜀)")
+            return emb, meta, json.loads(timing_file.read_text(encoding="utf-8")), True
+        print("저장된 임베딩이 지금 사진 목록과 달라 다시 계산합니다.")
+
+    # 2) 부분별 계산 (끝난 부분은 건너뜀)
+    n_chunks = math.ceil(len(paths) / chunk_size)
+    app = None
+    part_files = []
+    for c in range(n_chunks):
+        s, e = c * chunk_size, min((c + 1) * chunk_size, len(paths))
+        stem = save_dir / f"{prefix}_part{c + 1:02d}of{n_chunks:02d}"
+        f_emb, f_meta, f_time = (Path(f"{stem}_emb.npy"), Path(f"{stem}_meta.csv"), Path(f"{stem}_timing.json"))
+        part_files.append((f_emb, f_meta, f_time))
+        if f_time.exists() and f_emb.exists() and f_meta.exists():  # timing 파일은 마지막에 쓰므로 '완료 표시' 역할
+            if pd.read_csv(f_meta)["path"].tolist() == rel[s:e]:
+                print(f"부분 {c + 1}/{n_chunks} ({s:,}~{e - 1:,}번) 이미 완료 → 건너뜀")
+                continue
+        if app is None:
+            app = app_loader()
+        emb, _, meta, timing = embed_images(paths[s:e], app, root=root, batch_size=batch_size,
+                                            keep_crops=False, desc=f"{desc} {c + 1}/{n_chunks}")
+        np.save(f_emb, emb)
+        meta.to_csv(f_meta, index=False)
+        f_time.write_text(json.dumps(timing, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"부분 {c + 1}/{n_chunks} 저장 완료 ({f_emb.name})")
+
+    # 3) 합치기 → 최종 파일 저장 → 부분 파일 삭제
+    emb = np.concatenate([np.load(f[0]) for f in part_files])
+    meta = pd.concat([pd.read_csv(f[1]) for f in part_files], ignore_index=True)
+    timing = _merge_timing([json.loads(f[2].read_text(encoding="utf-8")) for f in part_files])
+    np.save(emb_file, emb)
+    meta.to_csv(meta_file, index=False)
+    timing_file.write_text(json.dumps(timing, ensure_ascii=False, indent=2), encoding="utf-8")
+    for f in part_files:
+        for x in f:
+            x.unlink(missing_ok=True)
+    print(f"전체 저장 완료: {emb_file.name}, {meta_file.name}, {timing_file.name}")
+    return emb, meta, timing, False
