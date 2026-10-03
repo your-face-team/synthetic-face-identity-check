@@ -187,3 +187,29 @@ def clopper_pearson(k, n, alpha=0.05):
     lo = 0.0 if k == 0 else float(beta.ppf(alpha / 2, k, n - k + 1))
     hi = 1.0 if k == n else float(beta.ppf(1 - alpha / 2, k + 1, n - k))
     return lo, hi
+
+
+def guide_threshold_ci(sim_matrix, n_boot=N_BOOT, n_splits=100, q=0.99, seed=SEED, desc="안내서 기준값 신뢰구간"):
+    """안내서 방식 임계값(guide_threshold, 사진 단위 분할)의 부트스트랩 95% 신뢰구간 (설계서 F절).
+
+    원본 사진을 복원 추출로 다시 뽑아 같은 방식(50:50 × n_splits회, 모든 쌍의 q분위수)으로 다시 계산한다.
+    같은 사진이 두 번 뽑혀 생기는 '자기 자신과의 쌍'은 제외한다.
+    돌려주는 값: (하한, 상한)
+    """
+    S = np.asarray(sim_matrix, dtype=np.float64)
+    n = S.shape[0]
+    rng = np.random.default_rng(seed)
+    vals = np.empty(n_boot)
+    for b in tqdm(range(n_boot), desc=desc):
+        idx = rng.integers(0, n, n)
+        Sb = S[np.ix_(idx, idx)]
+        pooled = []
+        for _ in range(n_splits):
+            perm = rng.permutation(n)
+            a, c = perm[: n // 2], perm[n // 2:]
+            block = Sb[np.ix_(a, c)]
+            same = idx[a][:, None] == idx[c][None, :]
+            pooled.append(block[~same])
+        vals[b] = np.quantile(np.concatenate(pooled), q)
+    lo, hi = np.percentile(vals, [2.5, 97.5])
+    return float(lo), float(hi)

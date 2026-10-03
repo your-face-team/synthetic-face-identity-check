@@ -318,3 +318,45 @@ def persons_by_subject(images):
     """파일명에 subject01 같은 번호가 있는 구조 (Yale Face)."""
     ids = {m.group(1) for p in images if (m := re.search(r"subject(\d+)", p.name, re.I))}
     return len(ids)
+
+
+def copy_large_file(src, dst, tries=3, chunk=64 * 1024 * 1024):
+    """큰 파일(예: IDiff-Face zip 10GB)을 진행 막대와 함께 복사. 실패하면 잠시 쉬었다가 다시 시도.
+
+    - 이미 같은 크기로 복사되어 있으면 건너뛴다 (다시 실행할 때 시간 절약)
+    - 임시 이름(.part)으로 복사한 뒤 크기가 맞을 때만 최종 이름으로 바꾼다
+    """
+    import time
+
+    from tqdm.auto import tqdm
+
+    src, dst = Path(src), Path(dst)
+    size = src.stat().st_size
+    if dst.exists() and dst.stat().st_size == size:
+        print(f"이미 복사되어 있습니다: {dst} ({size / 1e9:.2f} GB) → 건너뜀")
+        return
+    free = shutil.disk_usage(dst.parent).free
+    print(f"복사할 크기 {size / 1e9:.2f} GB / 남은 디스크 {free / 1e9:.1f} GB")
+    if free < size * 1.2:
+        raise RuntimeError("디스크가 부족합니다. 런타임 > 세션 다시 시작 후 다시 실행해 주세요.")
+    for t in range(1, tries + 1):
+        tmp = dst.with_name(dst.name + ".part")
+        try:
+            with open(src, "rb") as fi, open(tmp, "wb") as fo, \
+                 tqdm(total=size, unit="B", unit_scale=True, desc=f"복사 (시도 {t}/{tries})") as bar:
+                while True:
+                    buf = fi.read(chunk)
+                    if not buf:
+                        break
+                    fo.write(buf)
+                    bar.update(len(buf))
+            if tmp.stat().st_size != size:
+                raise IOError(f"복사된 크기가 다릅니다 ({tmp.stat().st_size} != {size})")
+            tmp.rename(dst)
+            print("복사 완료")
+            return
+        except Exception as e:
+            explain_error(e, f"파일 복사 (시도 {t}/{tries})")
+            tmp.unlink(missing_ok=True)
+            time.sleep(15 * t)
+    raise RuntimeError("복사에 계속 실패했습니다. Drive 파일이 열리는지 확인한 뒤 다시 실행해 주세요.")

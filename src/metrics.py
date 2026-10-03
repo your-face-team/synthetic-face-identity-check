@@ -170,3 +170,54 @@ class LpipsSim:
         i, j = upper_pairs(len(imgs))
         vals, ms = self([imgs[k] for k in i], [imgs[k] for k in j], batch_size=batch_size, desc=desc)
         return fill_symmetric(len(imgs), vals), ms
+
+
+# ---------------------------------------------------------------
+# 크기 맞추기 (실험 ④: 합성 112×112 vs FFHQ 128×128, 설계서 F절)
+# ---------------------------------------------------------------
+def load_rgb_resized(path, size=112):
+    """사진을 RGB로 읽어 size×size로 줄인다 (면적 평균 보간 = 축소에 적합)."""
+    img = load_rgb(path)
+    if img.shape[:2] == (size, size):
+        return img
+    return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
+
+
+# ---------------------------------------------------------------
+# LPIPS 모든 쌍을 빠르게: 이미지별 특징을 한 번만 뽑고 행렬 곱으로 계산
+# ---------------------------------------------------------------
+def lpips_features(scorer, imgs, batch_size=64, desc="LPIPS 특징"):
+    """LpipsSim(scorer)으로 이미지마다 LPIPS 층별 정규화 특징을 뽑는다 (모든 쌍 계산용, 크기가 같은 이미지끼리).
+
+    돌려주는 값: 층별 (N, C×H×W) float32 배열 목록
+    """
+    import lpips
+
+    torch = scorer.torch
+    per_layer = None
+    with torch.no_grad():
+        for s in tqdm(range(0, len(imgs), batch_size), desc=desc):
+            x = scorer._to_tensor(imgs[s:s + batch_size])
+            outs = scorer.model.net.forward(scorer.model.scaling_layer(x))
+            arrs = [lpips.normalize_tensor(o).flatten(1).cpu().numpy().astype(np.float32) for o in outs]
+            per_layer = [[a] for a in arrs] if per_layer is None else [p + [a] for p, a in zip(per_layer, arrs)]
+    return [np.concatenate(p) for p in per_layer]
+
+
+def lpips_pairwise(scorer, feats_a, feats_b):
+    """lpips_features로 뽑은 두 묶음의 모든 쌍 1−LPIPS 행렬 (N_a, N_b).
+
+    LPIPS = Σ_층 (1/HW) Σ_{c,h,w} w_c · (a − b)²  를 그대로 전개한 정확한 계산:
+          = Σ_층 (1/HW) [ Σ w·a² + Σ w·b² − 2 Σ w·a·b ]
+    (w: 층별 1×1 합성곱 가중치, a·b: 정규화된 특징. 평가 모드라 드롭아웃은 없음)
+    """
+    d = np.zeros((feats_a[0].shape[0], feats_b[0].shape[0]), dtype=np.float64)
+    for layer, (A, B) in enumerate(zip(feats_a, feats_b)):
+        w = scorer.model.lins[layer].model[-1].weight.detach().cpu().numpy().reshape(-1).astype(np.float32)
+        hw = A.shape[1] // len(w)
+        wv = np.repeat(w, hw)  # 펼친 순서가 (채널, 위치)이므로 채널 가중치를 위치 수만큼 반복
+        a2 = (A * A) @ wv
+        b2 = (B * B) @ wv
+        cross = (A * wv) @ B.T
+        d += (a2[:, None].astype(np.float64) + b2[None, :] - 2.0 * cross) / hw
+    return 1.0 - d
