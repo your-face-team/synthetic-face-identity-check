@@ -418,3 +418,29 @@ def embed_in_chunks(paths, app_loader, root, save_dir, prefix, chunk_size=10_000
             x.unlink(missing_ok=True)
     print(f"전체 저장 완료: {emb_file.name}, {meta_file.name}, {timing_file.name}")
     return emb, meta, timing, False
+
+
+# ---------------------------------------------------------------
+# 처리 시간을 잰 장치 표기 (임베딩 메타에 기록된 실제 실행 장치를 읽음)
+# ---------------------------------------------------------------
+def recorded_device(timing):
+    """임베딩 처리시간 json에 기록된 실제 실행 장치 ("GPU" / "CPU" / 섞였으면 "CPU+GPU" / "기록 없음").
+
+    셀을 실행하는 지금의 장치가 아니라, 임베딩을 실제로 만든 장치를 돌려준다.
+    (예: 임베딩은 CPU로 만들고 나중에 GPU 세션에서 집계하면, 지금 장치로 표기하면 틀림)
+    """
+    env = (timing or {}).get("environment")
+    envs = env if isinstance(env, list) else [env]
+    devs = sorted({e.get("execution_device") for e in envs if isinstance(e, dict)} - {None})
+    if not devs:
+        return "기록 없음"
+    return devs[0] if len(devs) == 1 else "+".join(devs)
+
+
+def time_note(device):
+    """처리 시간 기록에 붙일 설명."""
+    if device == "GPU":
+        return "GPU 측정값"
+    if device == "CPU":
+        return "CPU 측정값이라 GPU 시간과 비교 불가"
+    return f"{device} 측정값 (장치가 섞였거나 기록이 없어 GPU 시간과 비교 불가)"
