@@ -227,7 +227,15 @@ results/*
 *.npy
 *.zip
 *.jpg
+*.jpeg
 *.png
+*.bmp
+*.webp
+*.heic
+
+# 통합 검사 도구 시연 사진과 내려받은 보고서 (팀원 얼굴·파일 이름 포함)
+demo/
+inspection_report*.html
 
 # 육안 검토 도구·결과는 얼굴 이미지를 포함하므로 어떤 위치에서도 커밋 금지
 **/review/

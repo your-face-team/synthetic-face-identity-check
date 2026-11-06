@@ -1,5 +1,21 @@
 # synthetic-face-identity-check
 
+## 통합 검사 도구 (프로토타입)
+
+두 사진을 넣으면 외형 점수(SSIM, 1−LPIPS)와 신원 점수를 함께 계산해 3단계로 판정하고, HTML 보고서를 내려받는 시연용 화면이다.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-app.txt
+HOME="$PWD/.venv/home" TORCH_HOME="$PWD/.venv/torch_home" .venv/bin/python -m streamlit run tools/inspection_app.py
+```
+
+`HOME`과 `TORCH_HOME`을 지정하면 처음 실행할 때 내려받는 모델 가중치가 홈 폴더가 아니라 `.venv` 안에 저장된다. Windows에서는 `.venv/bin/python`을 `.venv/Scripts/python`으로 바꾼다. 테스트는 `.venv/bin/python -m pytest tests`로 실행한다.
+
+- **기준값**: `config/inspection.json`에서 바꾼다. 신원 기본값은 한 쌍 비교가 1:1 기준, 폴더 검색이 검색 기준이다. 값이 `null`이면 판정하지 않는다.
+- **판정**: SSIM 또는 1−LPIPS가 기준 이상이면 외형 기준 초과(실험 ④의 OR 규칙), 외형은 통과했는데 신원이 기준 이상이면 신원 기준 초과, 모두 기준 아래면 통과다. 얼굴을 찾지 못해 신원 점수가 없으면 통과로 처리하지 않고 판정 불가로 표시한다.
+- **얼굴 사진**: 화면과 보고서에는 점수와 파일 이름만 나온다. 시연 사진은 `demo/` 폴더에 두면 커밋되지 않는다.
+
 ## 데이터 출처와 라이선스
 
 이 저장소에는 데이터가 포함되어 있지 않습니다. 각 데이터는 아래 출처에서 받으며, 해당 라이선스와 이용 조건을 따릅니다.
