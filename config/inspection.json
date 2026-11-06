@@ -1,0 +1,26 @@
+{
+  "_설명": "통합 검사 도구의 기준값. 코드를 고치지 않고 이 파일만 바꾸면 된다. 값을 null로 두면 화면이 판정을 하지 않는다. AdaFace 등 모델을 추가할 때는 identity에 모델별 기준값을 넣고, src/inspection.py에 그 모델의 임베딩 코드를 연결한다.",
+  "_출처": {
+    "appearance": "Drive sfic/results/04/tau_guide.json (ssim_full, lpips_sim_full, ssim_crop, lpips_sim_crop의 tau. FFHQ 400장, 50:50 분할 100회, 99분위수)",
+    "identity.buffalo_l.pair": "Drive sfic/results/02a/thresholds.json의 tau_1to1 (LFW, FAR 0.01%)",
+    "identity.buffalo_l.search": "Drive sfic/results/02b/tau_1n.json의 tau_1toN (FFHQ 7만 장 검색, 공인 제외 최종값)"
+  },
+  "default_model": "buffalo_l",
+  "image_size": 112,
+  "identity": {
+    "buffalo_l": {
+      "pair": 0.26813877417251175,
+      "search": 0.3748557412624358
+    }
+  },
+  "appearance": {
+    "full": {
+      "ssim": 0.3201203506796144,
+      "lpips_sim": 0.739610685735781
+    },
+    "crop": {
+      "ssim": 0.3881304946667293,
+      "lpips_sim": 0.7859739923523424
+    }
+  }
+}

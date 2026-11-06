@@ -1,0 +1,10 @@
+# 시연용 도구 설정
+[server]
+address = "localhost"  # 이 컴퓨터에서만 접속 (사진을 올리는 화면이므로 같은 네트워크에 열지 않음)
+fileWatcherType = "none"  # torch 내부를 감시하다 나는 경고 방지
+
+[client]
+toolbarMode = "minimal"  # 시연 화면에서 Deploy 버튼 숨김
+
+[browser]
+gatherUsageStats = false  # 사용 통계 전송 끔

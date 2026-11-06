@@ -1,0 +1,14 @@
+# 통합 검사 도구(tools/inspection_app.py) 실행용 패키지 (저장소 안 .venv에만 설치. 전역 Python 설치 금지)
+# 설치: .venv/bin/python -m pip install -r requirements-app.txt  (Windows는 .venv/Scripts/python)
+streamlit>=1.50
+torch
+torchvision
+numpy
+opencv-python
+scikit-image
+pandas
+tqdm
+lpips
+onnxruntime
+insightface
+pytest
