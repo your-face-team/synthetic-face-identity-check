@@ -1,0 +1,52 @@
+# CodeRabbit 리뷰 설정 (공식 스키마: https://coderabbit.ai/integrations/schema.v2.json)
+# 저장소 최상위에 있어야 하며, 리뷰 대상 PR 브랜치에 있는 이 파일의 설정이 적용된다.
+
+# 리뷰 댓글 언어
+language: "ko-KR"
+
+reviews:
+  # chill: 중요한 지적 위주 (assertive는 사소한 지적까지 많이 남긴다)
+  profile: "chill"
+  high_level_summary: true
+  poem: false
+
+  auto_review:
+    enabled: true
+    # 작성 중(Draft) PR은 리뷰하지 않는다
+    drafts: false
+
+  # 경로별 리뷰 지침 (CLAUDE.md의 규칙 중 코드에서 확인할 수 있는 것)
+  path_instructions:
+    - path: "src/**/*.py"
+      instructions: |
+        이 저장소는 얼굴 합성데이터의 신원 유출 검사를 위한 실험 코드이며, 작성자는 비전공자다.
+        - 결과에 영향을 주는 오류(지표 계산, 임계값, 정렬·인덱스 불일치, 데이터 누수)를 가장 먼저 확인한다.
+        - 난수를 쓰는 코드는 시드가 고정되어 있어야 한다.
+        - 코드에 한국어 주석이 충분히 있어야 한다.
+        - 그래프의 제목·범례·축 라벨 등 모든 글자는 src/plotting.py의 label() 헬퍼를 거쳐야 한다.
+        - onnxruntime(insightface)을 쓰는 코드는 torch를 먼저 import해야 한다.
+        - GPU가 있는데 CPU로 몰래 넘어가는 경우는 오류로 멈춰야 한다. 이 확인은 시험 추론 후에 해야 한다.
+        - CUDA 실행 옵션 {"cudnn_conv_algo_search": "DEFAULT"}가 유지되어야 한다 (src/face.py의 PROVIDERS).
+        - 얼굴 이미지를 결과물에 저장하거나 출력하는 코드는 사용자 확인이 필요하다고 지적한다.
+    - path: "notebooks/**/*.ipynb"
+      instructions: |
+        실험 노트북이다 (실험 하나당 노트북 하나). Google Colab T4 GPU 환경을 기준으로 실행된다.
+        - 구현이 docs/protocol.md의 실험 설계와 다르면 지적한다.
+        - 공통 기능은 노트북이 아니라 src/ 모듈에 있어야 한다.
+        - 난수 시드가 고정되어 있어야 한다.
+        - 셀 출력에 얼굴 이미지가 포함되어 있으면 반드시 지적한다.
+        - 그래프의 모든 글자는 src/plotting.py의 label() 헬퍼를 거쳐야 한다.
+    - path: "docs/protocol.md"
+      instructions: |
+        사전 등록한 실험 설계서다. 설계를 바꿀 때는 변경 기록이 함께 남아야 하며,
+        이미 등록한 해석 기준을 바꾸는 변경은 그 이유가 명시되어 있는지 확인한다.
+    - path: "setup_colab.sh"
+      instructions: |
+        Colab은 예고 없이 CUDA 버전이 바뀐다. onnxruntime-gpu 버전은 torch의 CUDA 주 버전에 맞춰 설치해야 하며
+        (CUDA 12 → 1.22.0, CUDA 13 → 1.30.0, 그 외 → 경고 후 중단), 설치 전에 onnxruntime과 기존 onnxruntime-gpu를 지워야 한다.
+    - path: "requirements*.txt"
+      instructions: |
+        onnxruntime-gpu는 requirements.txt에 넣지 않는다 (setup_colab.sh가 설치한다).
+    - path: "{data,emb,results}/**"
+      instructions: |
+        이 폴더들은 .gitkeep 외에는 커밋 금지다. 다른 파일이 포함되어 있으면 반드시 지적한다.
