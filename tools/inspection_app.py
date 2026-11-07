@@ -38,6 +38,16 @@ def threshold_slider(label, default, key, disabled):
 
 
 st.set_page_config(page_title="통합 검사 도구", page_icon="🔍", layout="wide")
+
+# 저장된 외형 결과를 보여 주는 발표 화면은 모델이나 검사 설정을 읽기 전에 분기한다.
+# 기존 통합 검사의 계산·판정 규칙은 그대로 유지한다.
+screen = st.sidebar.radio("사용 화면", ["외형 점수 시연", "통합 검사"], key="app_screen")
+if screen == "외형 점수 시연":
+    from tools.appearance_demo_ui import render_appearance_demo
+
+    render_appearance_demo()
+    st.stop()
+
 st.title("얼굴 합성데이터 통합 검사 도구")
 st.caption("외형 검사(SSIM, 1−LPIPS)와 신원 검사(얼굴 임베딩 코사인 유사도)를 함께 수행합니다. 얼굴 이미지는 표시하거나 저장하지 않습니다.")
 
