@@ -122,6 +122,53 @@ class AppearanceDemoTests(unittest.TestCase):
         demo.parse_results(payload)
         self.assertEqual(payload, original)
 
+    def test_aligned_input_metadata_survives_export_and_report(self):
+        metadata = {
+            "input_variant": "face_aligned_112", "alignment_method": "5-point similarity transform",
+            "detector": {"name": "YuNet", "source": "https://example.test/detector", "sha256": "abc"},
+            "alignment_summary": {"total": 22, "ok": 21, "error": 1, "retried": 2},
+            "aligned_images_saved": False,
+        }
+        result = demo.parse_results({"pairs": [pair()], **metadata})
+        self.assertEqual({key: result.metadata[key] for key in metadata}, metadata)
+        self.assertEqual(demo.input_variant_label(result.metadata), "얼굴 5점 정렬 크롭 ·112×112")
+        self.assertEqual(demo.parse_results(demo.export_json(result)).metadata, result.metadata)
+        self.assertIn("입력 버전: 얼굴 5점 정렬 크롭 ·112×112", demo.build_html_report(result))
+
+    def test_legacy_center_crop_label_requires_explicit_no_alignment(self):
+        preprocessing = "EXIF 방향 보정 → 중앙 정사각 크롭 → Lanczos 112×112 RGB PNG"
+        self.assertEqual(demo.input_variant_label({"preprocessing": preprocessing}), "입력 버전 미기재")
+        self.assertEqual(demo.input_variant_label({"preprocessing": preprocessing,
+                                                  "automatic_face_alignment_performed": False}),
+                         "중앙 정사각 크롭 ·112×112")
+        self.assertEqual(demo.input_variant_label({"input_variant": "center_square_112"}),
+                         "중앙 정사각 크롭 ·112×112")
+        self.assertEqual(demo.input_variant_label({"preprocessing": preprocessing,
+                                                  "automatic_face_alignment_performed": 0}), "입력 버전 미기재")
+
+    def test_alignment_counts_reject_invalid_or_contradictory_photo_counts(self):
+        for summary in ({"total": 22, "ok": 22, "error": 1, "retried": 0},
+                        {"total": 22, "ok": 21, "error": 1, "retried": 23},
+                        {"total": 22, "ok": True, "error": 21, "retried": 0}):
+            with self.subTest(summary=summary):
+                with self.assertRaises(demo.AppearanceDataError):
+                    demo.parse_results({"pairs": [pair()], "alignment_summary": summary})
+
+    def test_multiline_error_is_display_text_while_paths_stay_strict(self):
+        row = {"pair_id": "A_각도", "group": "A", "condition": "각도", "baseline_image": "112/A_기준.png",
+               "comparison_image": "112/A_각도.png", "status": "error", "ssim": None,
+               "lpips_similarity": None, "error": "OpenCV error:\n  resize failed\r\n\t(details)\x00"}
+        result = demo.parse_results({"rows": [row]})
+        self.assertEqual(result.rows[0]["error"], "OpenCV error: resize failed (details)")
+        self.assertEqual(demo.result_counts(result.rows)["error"], 1)
+        for text, expected in (("", None), (" \n\t", None), ("x" * 5000, "x" * 4096)):
+            with self.subTest(length=len(text)):
+                row["error"] = text
+                self.assertEqual(demo.parse_results({"rows": [row]}).rows[0]["error"], expected)
+        row["baseline_image"] = "112/A_기준.png\ninvalid"
+        with self.assertRaises(demo.AppearanceDataError):
+            demo.parse_results({"rows": [row]})
+
 
 if __name__ == "__main__":
     unittest.main()

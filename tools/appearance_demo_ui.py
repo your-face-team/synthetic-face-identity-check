@@ -51,6 +51,16 @@ def render_appearance_demo():
         st.error(str(error))
         return
 
+    st.info(f"입력 버전: {demo.input_variant_label(results.metadata)}")
+    alignment = results.metadata.get("alignment_summary")
+    if alignment is not None:
+        st.caption(f"정렬 대상 {alignment['total']}장 · 성공 {alignment['ok']}장 · "
+                   f"실패 {alignment['error']}장 · 재시도 {alignment['retried']}장")
+    if results.metadata.get("input_variant") == "face_aligned_112" and results.metadata.get("detector"):
+        st.caption("기존 통합 검사의 buffalo_l과 다른 검출·정렬 방식입니다. 두 입력 버전의 점수를 섞어 해석하지 않습니다.")
+    if results.metadata.get("aligned_images_saved") is False:
+        st.caption("정렬 사진 파일은 저장하지 않고 계산에만 사용했습니다.")
+
     counts, sample = demo.result_counts(results.rows), demo.sample_counts(results.rows)
     for column, label, key in zip(st.columns(4), ("전체 비교", "계산 완료", "미계산", "계산 실패"),
                                   ("total", "ok", "not_calculated", "error")):

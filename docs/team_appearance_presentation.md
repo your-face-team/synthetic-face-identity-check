@@ -12,6 +12,8 @@
 
 Windows에서는 `.venv/Scripts/python` 경로를 사용한다. 외형 결과 화면만 사용할 때는 `streamlit>=1.50`과 `pandas`만 있으면 된다. 처음 열리는 **외형 점수 시연**에서 팀 내부의 `scores_colab49.json`을 선택한다. 결과 JSON은 저장소에 포함하지 않는다.
 
+정렬 후 결과를 보려면 `scores_colab49_aligned.json`을 선택한다. 상단의 입력 버전과 정렬 성공·실패 사진 수를 확인한다. 중앙 크롭과 정렬 크롭 결과는 별도 파일로 본다. 정렬 전용 검출기와 실행 요약은 `docs/team_aligned_appearance_demo.md`에 기록했다.
+
 ## 화면에서 확인할 것
 
 1. 전체 비교 49쌍 / 계산 완료 49쌍 / 미계산 0쌍 / 계산 실패 0쌍을 확인한다.

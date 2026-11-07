@@ -60,6 +60,17 @@ def _score(value: Any, label: str) -> float:
     return result
 
 
+def _error_text(value: Any, label: str) -> str | None:
+    """예외의 여러 줄 설명은 표시용 한 줄로 줄인다. 경로·ID 검증에는 쓰지 않는다."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise AppearanceDataError(f"{label}: 문자열 또는 null이 필요합니다.")
+    normalized = " ".join("".join(" " if ord(char) < 32 or ord(char) == 127 else char
+                                  for char in value).split())
+    return normalized[:4096] or None
+
+
 def _reject_constant(value: str) -> None:
     raise AppearanceDataError(f"JSON에 유효하지 않은 숫자 {value}가 있습니다.")
 
@@ -164,9 +175,11 @@ def parse_results(payload: bytes | str | dict[str, Any]) -> AppearanceResults:
         row["status"] = status
         # 알려진 출처 항목만 보존한다. 신원 점수 등 다른 항목은 내보내지 않는다.
         for key in ("source_pair_id", "score_origin", "score_source_file", "score_created_at",
-                    "confounders_note", "error"):
+                    "confounders_note"):
             if key in raw:
                 row[key] = _text(raw[key], f"{prefix} {key}", optional=True)
+        if "error" in raw:
+            row["error"] = _error_text(raw["error"], f"{prefix} error")
         for key in ("source_input_hashes_verified", "new_score_calculation_performed"):
             if key in raw:
                 if not isinstance(raw[key], bool):
@@ -179,17 +192,45 @@ def parse_results(payload: bytes | str | dict[str, Any]) -> AppearanceResults:
         "metrics_sha256", "input_manifest_sha256", "input_sha256", "input_hashes", "preprocessing",
         "input_size", "color_mode", "input_format", "lpips_network", "purpose", "conditions_note",
         "compatibility_note", "automatic_face_alignment_performed", "new_scores_calculated", "path_base",
+        "input_variant", "alignment_method", "detector", "alignment_summary", "aligned_images_saved",
     )
     nested_metadata = source.get("metadata", {})
     if not isinstance(nested_metadata, dict):
         raise AppearanceDataError("metadata는 JSON 객체여야 합니다.")
     metadata = {key: source.get(key, nested_metadata.get(key)) for key in metadata_keys
                 if key in source or key in nested_metadata}
+    if "aligned_images_saved" in metadata and not isinstance(metadata["aligned_images_saved"], bool):
+        raise AppearanceDataError("aligned_images_saved에는 true 또는 false가 필요합니다.")
+    if "alignment_summary" in metadata:
+        alignment = metadata["alignment_summary"]
+        if not isinstance(alignment, dict):
+            raise AppearanceDataError("alignment_summary는 JSON 객체여야 합니다.")
+        for key in ("total", "ok", "error", "retried"):
+            value = alignment.get(key)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise AppearanceDataError(f"alignment_summary의 {key}에는 0 이상의 정수가 필요합니다.")
+        if alignment["ok"] + alignment["error"] != alignment["total"] or alignment["retried"] > alignment["total"]:
+            raise AppearanceDataError("정렬 성공·실패·재시도 수와 전체 사진 수가 일치하지 않습니다.")
     try:
         json.dumps(metadata, allow_nan=False)
     except (ValueError, TypeError, RecursionError):
         raise AppearanceDataError("실행 환경·출처 정보에 유효하지 않은 값이 있습니다.") from None
     return AppearanceResults(tuple(rows), metadata, source_format)
+
+
+def input_variant_label(metadata: dict[str, Any]) -> str:
+    """명시된 버전을 우선 표시하고, 근거 없는 정렬 여부는 추정하지 않는다."""
+    variant = metadata.get("input_variant")
+    if variant == "face_aligned_112":
+        return "얼굴 5점 정렬 크롭 ·112×112"
+    if variant == "center_square_112":
+        return "중앙 정사각 크롭 ·112×112"
+    preprocessing = metadata.get("preprocessing")
+    if variant is None and metadata.get("automatic_face_alignment_performed") is False and isinstance(preprocessing, str):
+        compact = "".join(preprocessing.split())
+        if "중앙정사각" in compact:
+            return "중앙 정사각 크롭 ·112×112"
+    return "입력 버전 미기재"
 
 
 def result_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
@@ -294,6 +335,7 @@ table{{border-collapse:collapse;width:100%;font-size:13px}}th,td{{border:1px sol
 th{{background:#eef1f5}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f7f9;padding:14px}}</style>
 </head><body><h1>외형 점수 시연 보고서</h1>
 <p class="note">{escape(SCOPE_NOTE)}</p>
+<p><strong>입력 버전: {escape(input_variant_label(results.metadata))}</strong></p>
 <p>전체 {counts['total']}쌍 · 계산 완료 {counts['ok']}쌍 · 미계산 {counts['not_calculated']}쌍 · 계산 실패 {counts['error']}쌍<br>
 사용자 표기 {sample['groups']}개 그룹 · 고유 파일명 {sample['images']}개</p>
 <p>{escape(COMPARISON_NOTE)}<br>{escape(DESCRIPTIVE_NOTE)} 미계산·실패 점수는 중앙값과 범위에서 제외했습니다.</p>
