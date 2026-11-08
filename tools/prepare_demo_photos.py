@@ -63,7 +63,28 @@ def prepare(source: Path, output: Path) -> dict:
     if source == output or source.is_relative_to(output) or output.is_relative_to(source):
         raise ValueError("원본과 출력폴더는 서로 분리해야 합니다.")
     items = labeled_inputs(source)
+    # mkdir가 성공한 뒤에만 이번 실행의 출력으로 소유한다. 기존 폴더나
+    # mkdir 직전 다른 실행이 만든 폴더는 아래 정리 대상이 되지 않는다.
     output.mkdir(parents=True)
+    try:
+        return _prepare_new_output(items, output)
+    except BaseException as error:
+        # 하위 폴더 생성, 이미지 읽기/쓰기, 최종 검증 중 어느 단계가 실패해도
+        # 이번 실행이 새로 만든 출력만 정리한다. 원본 폴더는 건드리지 않는다.
+        try:
+            shutil.rmtree(output)
+        except FileNotFoundError:
+            pass
+        except OSError as cleanup_error:
+            raise RuntimeError(
+                f"사진 준비에 실패했고 새 출력폴더도 자동 정리하지 못했습니다: "
+                f"{output} ({cleanup_error}). 원본은 변경하지 않았습니다."
+            ) from error
+        raise
+
+
+def _prepare_new_output(items: list[tuple[Path, str, str]], output: Path) -> dict:
+    """이번 실행이 새로 만든 폴더 안에서 사본과 기록을 완성한다."""
     for name in ("originals", "square", "112"):
         (output / name).mkdir()
 
@@ -131,13 +152,18 @@ def prepare(source: Path, output: Path) -> dict:
     return manifest
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> None:
+    """처리 실패는 짧은 안내와 종료 코드로 알리고 긴 트레이스백은 숨긴다."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         result = prepare(args.source, args.output)
-    except (ValueError, FileExistsError) as exc:
-        parser.exit(2, f"{exc}\n")
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.exit(2, f"사진 준비를 완료하지 못했습니다: {exc}\n")
     print(json.dumps({"total": result["total"], "counts": result["counts"], "output": str(args.output.resolve())}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

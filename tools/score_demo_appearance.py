@@ -15,6 +15,31 @@ import sys
 from zoneinfo import ZoneInfo
 
 REPO = Path(__file__).resolve().parents[1]
+VERSION_PACKAGES = ("numpy", "opencv-python", "scikit-image", "torch", "torchvision", "lpips")
+OPENCV_PACKAGES = ("opencv-python", "opencv-python-headless", "opencv-contrib-python",
+                   "opencv-contrib-python-headless")
+
+
+def collect_versions() -> dict[str, str | None]:
+    """계산 전에 버전을 기록한다. 메타정보가 없다는 이유로 결과를 잃지 않는다.
+
+    OpenCV는 같은 cv2 모듈을 제공하는 배포판 이름이 여러 개다. 대체 배포판을
+    찾으면 기존 opencv-python 항목을 채우고 실제 배포판 이름도 별도로 남긴다.
+    """
+    versions = {}
+    for name in VERSION_PACKAGES:
+        versions[name] = None
+        candidates = OPENCV_PACKAGES if name == "opencv-python" else (name,)
+        for distribution in candidates:
+            try:
+                value = importlib.metadata.version(distribution)
+            except importlib.metadata.PackageNotFoundError:
+                continue
+            versions[name] = value
+            if distribution != name:
+                versions[distribution] = value
+            break
+    return versions
 
 
 def load_pairs(path: Path) -> tuple[dict, list[dict]]:
@@ -44,7 +69,12 @@ def calculate(pairs_path: Path, document: dict, pairs: list[dict]) -> Path:
     checkpoint = REPO / ".venv/torch_home/hub/checkpoints/alexnet-owt-7be5be79.pth"
     if not checkpoint.is_file():
         raise FileNotFoundError("LPIPS 학습 파일이 없습니다. 설치 상태를 먼저 확인하세요.")
+    # 오래 걸리는 점수 계산이 끝난 뒤 버전 조회 때문에 저장이 중단되지 않게 한다.
+    versions = collect_versions()
+    opencv_distribution = next((name for name in OPENCV_PACKAGES[1:] if name in versions),
+                               "opencv-python" if versions["opencv-python"] is not None else None)
     sys.path.insert(0, str(REPO))
+    import cv2
     import numpy as np
     import torch
     from src import metrics
@@ -73,7 +103,7 @@ def calculate(pairs_path: Path, document: dict, pairs: list[dict]) -> Path:
                        lpips_similarity=similarity, error=None)
             print(f"[{index}/{len(pairs)}] {pair['pair_id']}: "
                   f"SSIM={ssim:.4f}, 1−LPIPS={similarity:.4f}", flush=True)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, cv2.error) as exc:
             row.update(status="error", ssim=None, lpips=None,
                        lpips_similarity=None, error=str(exc))
             print(f"[{index}/{len(pairs)}] {pair['pair_id']}: 계산 실패 — {exc}", flush=True)
@@ -87,8 +117,7 @@ def calculate(pairs_path: Path, document: dict, pairs: list[dict]) -> Path:
         "purpose": document["purpose"], "preprocessing": document["preprocessing"],
         "input_size": list(expected_size), "pair_count": len(rows),
         "success_count": sum(row["status"] == "ok" for row in rows),
-        "versions": {name: importlib.metadata.version(name) for name in (
-            "numpy", "opencv-python", "scikit-image", "torch", "torchvision", "lpips")},
+        "versions": versions, "opencv_distribution": opencv_distribution,
         "interpretation": "SSIM과 1−LPIPS는 클수록 외형이 비슷함. 신원·유출·안전 여부는 판정하지 않음.",
         "rows": rows,
     }

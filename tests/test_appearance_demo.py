@@ -16,6 +16,20 @@ def pair(index=1, *, status="ok", ssim=0.0, lpips_similarity=-0.2):
 
 
 class AppearanceDemoTests(unittest.TestCase):
+    def test_descriptive_policy_and_opencv_source_survive_export(self):
+        policy = {
+            "scope": "fixed_case_appearance_demo",
+            "pair_observations_independent": False,
+            "confidence_intervals_computed": False,
+            "confidence_interval_reason": "사진 반복 사용으로 쌍 단위 CI를 산출하지 않음.",
+        }
+        result = demo.parse_results({"pairs": [pair()], "descriptive_statistics_policy": policy,
+                                     "opencv_distribution": "opencv-python-headless"})
+        exported = demo.parse_results(demo.export_json(result))
+        self.assertEqual(exported.metadata["descriptive_statistics_policy"], policy)
+        self.assertEqual(exported.metadata["opencv_distribution"], "opencv-python-headless")
+        self.assertIn("신뢰구간은 산출하지 않습니다", demo.build_html_report(exported))
+
     def test_prior_colab_format_preserves_real_zero_and_negative_similarity(self):
         row = {"pair_id": "A_각도", "group": "A", "condition": "각도", "baseline_image": "112/A_기준.png",
                "comparison_image": "112/A_각도.png", "status": "ok", "ssim": 0,

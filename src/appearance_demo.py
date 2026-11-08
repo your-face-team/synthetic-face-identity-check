@@ -22,7 +22,8 @@ SCOPE_NOTE = "외형 점수를 보여주는 시연 자료이며, 동일인 여�
 COMPARISON_NOTE = "SSIM은 SSIM끼리, 1−LPIPS는 1−LPIPS끼리 비교합니다. 두 지표의 숫자 크기를 서로 비교하지 않습니다."
 DESCRIPTIVE_NOTE = (
     "사진을 여러 쌍에서 반복 사용했으며, 그룹은 사용자가 정한 표기입니다. "
-    "유형별 촬영 조건 구성도 다를 수 있으므로 요약값은 이 자료의 기술통계로만 해석합니다."
+    "유형별 촬영 조건 구성도 다를 수 있으므로 요약값은 이 자료의 기술통계로만 해석합니다. "
+    "독립 표본을 가정한 쌍 단위 부트스트랩 신뢰구간은 산출하지 않습니다."
 )
 
 
@@ -193,6 +194,7 @@ def parse_results(payload: bytes | str | dict[str, Any]) -> AppearanceResults:
         "input_size", "color_mode", "input_format", "lpips_network", "purpose", "conditions_note",
         "compatibility_note", "automatic_face_alignment_performed", "new_scores_calculated", "path_base",
         "input_variant", "alignment_method", "detector", "alignment_summary", "aligned_images_saved",
+        "descriptive_statistics_policy", "opencv_distribution",
     )
     nested_metadata = source.get("metadata", {})
     if not isinstance(nested_metadata, dict):
