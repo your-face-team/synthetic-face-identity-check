@@ -238,6 +238,8 @@ demo/
 inspection_report*.html
 appearance_demo_results.json
 appearance_demo_report.html
+provided_demo_results.json
+provided_demo_report.html
 scores_colab*.json
 
 # 육안 검토 도구·결과는 얼굴 이미지를 포함하므로 어떤 위치에서도 커밋 금지

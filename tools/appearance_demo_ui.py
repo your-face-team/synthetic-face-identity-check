@@ -73,6 +73,11 @@ def _render_angle_baseline_comparison(rows):
 
 def render_appearance_demo():
     """검사 앱이 페이지 설정을 한 뒤 호출하는 외형 결과 전용 화면."""
+    source = st.radio("자료 종류", ["기존 외형 결과", "담당자 제공 통합 결과"], key="demo_result_source")
+    if source == "담당자 제공 통합 결과":
+        from tools.provided_demo_ui import render_provided_demo
+        render_provided_demo()
+        return
     st.title("우리 사진 · 외형 점수 시연")
     st.caption(demo.SCOPE_NOTE)
     uploaded = st.file_uploader("계산 결과 JSON 선택", type=["json"], key="appearance_demo_json",
