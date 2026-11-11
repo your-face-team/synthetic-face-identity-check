@@ -119,6 +119,37 @@ def test_null_provided_values_stay_blank_and_are_not_drawn_as_zero():
     assert any("모두 미제공" in item.value for item in app.info)
 
 
+def test_provided_chart_keeps_numeric_row_order_and_original_numbers_after_missing_values():
+    import pyarrow as pa
+
+    payload = fake_report()
+    template = payload["within_rows"][0]
+    missing_indices = {3, 10}
+    payload["within_rows"] = [
+        dict(template, condition=f"가상 조건 {index + 1}",
+             identity=None if index in missing_indices else (index + 1) / 100)
+        for index in range(20)
+    ]
+    payload["reported_totals"].update(pairs=21, successful_pairs=21)
+    payload["summary_rows"][0].update(pairs=20, reported_appearance_exceed=19)
+    payload["condition_rows"][0]["pairs"] = 20
+    app = provided_app(payload)
+    assert not app.exception and not app.error
+
+    chart = app.get("vega_lite_chart")[0]
+    spec = json.loads(chart.proto.spec)
+    dataset = next(item for item in chart.proto.datasets if item.name == spec["data"]["name"])
+    frame = pa.ipc.open_stream(dataset.data.data).read_all().to_pandas()
+    expected_rows = [index + 1 for index in range(20) if index not in missing_indices]
+    # 문자열 범주 1, 10, 11, ... 대신 숫자 순서로 정렬되며 결측 행 번호도 당기지 않는다.
+    assert pd.api.types.is_integer_dtype(frame["제공 행"])
+    assert frame["제공 행"].tolist() == expected_rows
+    assert sorted(frame["제공 행"].tolist()) == expected_rows
+    assert frame["제공 신원 점수"].tolist() == [row / 100 for row in expected_rows]
+    assert 4 not in expected_rows and 11 not in expected_rows
+    assert expected_rows[-1] == 20
+
+
 def test_invalid_provided_json_shows_error_without_old_result_or_downloads():
     app = provided_app(b"{")
     assert not app.exception

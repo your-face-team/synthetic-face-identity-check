@@ -34,7 +34,7 @@ def _render_provided_rows(report, kind):
         return
     # 그래프에는 같은 JSON의 숫자를 그대로 옮긴다. 빈칸을 0으로 채우지 않는다.
     graph = frame[[metric]].copy()
-    graph["제공 행"] = [str(index + 1) for index in range(len(graph))]
+    graph["제공 행"] = list(range(1, len(graph) + 1))
     graph = graph.dropna(subset=[metric])
     if graph.empty:
         st.info("선택한 수치가 모두 미제공이므로 그래프를 그리지 않습니다.")
