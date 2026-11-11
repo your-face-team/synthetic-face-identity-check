@@ -22,19 +22,37 @@ from src import provided_demo_report as provided
 from src.plotting import label, style_axes
 
 MAX_PLOT_ROWS = 100
+KOREAN_FONT_FAMILIES = ("NanumGothic", "Noto Sans CJK KR", "AppleGothic", "Malgun Gothic", "Pretendard")
 
 
 def _setup_font():
-    """프로젝트에서 사용하던 글꼴이 있으면 적용한다."""
-    path = Path("/Users/ijo-eun/Library/Fonts/Pretendard-Regular.otf")
-    if path.exists():
-        font_manager.fontManager.addfont(str(path))
-        plt.rcParams["font.family"] = [font_manager.FontProperties(fname=str(path)).get_name(), "DejaVu Sans"]
-    plt.rcParams.update({"axes.unicode_minus": False, "svg.fonttype": "path", "font.size": 12})
+    """설치된 한글 글꼴만 찾는다. 설치 명령을 실행하는 공통 설정은 호출하지 않는다."""
+    for family in KOREAN_FONT_FAMILIES:
+        try:
+            path = font_manager.findfont(font_manager.FontProperties(family=[family]), fallback_to_default=False)
+            selected = font_manager.FontProperties(fname=path).get_name()
+        except (OSError, ValueError, RuntimeError):
+            continue
+        plt.rcParams.update({"font.family": [selected, "DejaVu Sans"], "axes.unicode_minus": False,
+                             "svg.fonttype": "path", "font.size": 12})
+        return selected
+    raise RuntimeError("한글 글꼴을 찾지 못했습니다. NanumGothic, Noto Sans CJK KR, AppleGothic, "
+                       "Malgun Gothic, Pretendard 중 하나를 운영체제에 준비한 뒤 다시 실행해 주세요. "
+                       "이 도구는 글꼴을 다운로드하거나 설치하지 않습니다.")
+
+
+def _read_source(path):
+    """허용 크기보다 1바이트까지만 읽고 파싱·출력 생성 전에 제한을 확인한다."""
+    with path.open("rb") as source:
+        raw = source.read(provided.MAX_BYTES + 1)
+    if len(raw) > provided.MAX_BYTES:
+        raise ValueError("제공 결과 파일이 허용 크기(10MB)를 초과했습니다. 출력 폴더를 생성하지 않았습니다.")
+    return raw
 
 
 def condition_plot(report, output):
     """제공자가 보고한 조건별 후보 수와 분모를 그대로 표시한다."""
+    _setup_font()
     rows = report.data["condition_rows"]
     fig, ax = plt.subplots(figsize=(11, 6))
     fig.subplots_adjust(left=.14, right=.94, top=.80, bottom=.25)
@@ -66,6 +84,7 @@ def condition_plot(report, output):
 
 def scores_plot(report, output):
     """이미 제공된 세 지표를 독립 축에 표시한다. 서로의 크기나 판정은 비교하지 않는다."""
+    _setup_font()
     rows = report.data["within_rows"]
     fig, axes = plt.subplots(1, 3, figsize=(14, max(8, len(rows) * .34)), sharey=True)
     fig.subplots_adjust(left=.12, right=.95, top=.83, bottom=.23, wspace=.25)
@@ -103,12 +122,12 @@ def main():
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    raw = args.results.read_bytes()
+    raw = _read_source(args.results)
     report = provided.parse_report(raw)
     if max(len(report.data["within_rows"]), len(report.data["condition_rows"])) > MAX_PLOT_ROWS:
         raise ValueError("한 그래프는 100행 이하의 제공 자료만 지원합니다. 전체 표는 화면·HTML로 확인해 주세요.")
-    args.output.mkdir(parents=True, exist_ok=False)
     _setup_font()
+    args.output.mkdir(parents=True, exist_ok=False)
     condition_plot(report, args.output)
     scores_plot(report, args.output)
     figures = []
@@ -121,7 +140,7 @@ def main():
     manifest = {"source_file": args.results.name, "source_sha256": hashlib.sha256(raw).hexdigest(),
                 "generated_at": datetime.now().astimezone().isoformat(),
                 "new_score_calculation_performed": False, "new_identity_decisions_performed": False,
-                "raw_49_pair_files_received": report.data["provenance"]["raw_files_received"],
+                "reported_raw_files_received": report.data["provenance"]["raw_files_received"],
                 "files": [{"file": p.name, "bytes": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
                           for p in sorted(args.output.iterdir()) if p.is_file()]}
     (args.output / "산출물_출처와파일목록.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
