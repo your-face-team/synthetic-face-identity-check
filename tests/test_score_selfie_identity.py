@@ -120,3 +120,15 @@ def test_photo_names_with_spaces_are_matched(tmp_path):
     (tmp_path / "L _기준.jpeg").write_bytes(b"x")
     (tmp_path / "L_ 각도.jpeg").write_bytes(b"x")
     assert set(sel.index_images(tmp_path)) == {"L_기준", "L_각도"}
+
+
+def test_existing_output_folder_is_rejected_before_scoring(tmp_path):
+    from datetime import datetime
+
+    existing = tmp_path / "out"
+    existing.mkdir()
+    with pytest.raises(FileExistsError):
+        sel.resolve_out_dir(str(existing), datetime.now())
+    assert sel.resolve_out_dir(str(tmp_path / "new"), datetime.now()) == tmp_path / "new"
+    default = sel.resolve_out_dir(None, datetime(2026, 11, 12, 9, 30, 0))
+    assert default.parent.name == "results" and default.name == "selfie_identity_20261112_093000"

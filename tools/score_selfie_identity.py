@@ -163,6 +163,14 @@ def summarize(rows, thresholds, version):
     return out
 
 
+def resolve_out_dir(out, now):
+    """결과 폴더 경로를 정한다. 이미 있으면 계산을 시작하기 전에 오류를 낸다 (기존 결과를 덮어쓰지 않음)."""
+    out_dir = Path(out) if out else REPO / "results" / f"selfie_identity_{now:%Y%m%d_%H%M%S}"
+    if out_dir.exists():
+        raise FileExistsError(f"결과 폴더가 이미 있습니다. 다른 폴더를 지정해 주세요: {out_dir}")
+    return out_dir
+
+
 def save(rows, summary, thresholds, version, out_dir, args):
     """점수 표(CSV)와 요약·조건(JSON)을 저장한다. 사진은 저장하지 않는다."""
     out_dir.mkdir(parents=True)
@@ -182,7 +190,9 @@ def save(rows, summary, thresholds, version, out_dir, args):
         "note": "통합 검사 도구와 같은 계산. 기준값은 FFHQ·LFW 실험값이며 셀카용으로 검증한 값이 아님. "
                 "같은 사진을 여러 쌍에서 반복 사용하므로 49쌍은 독립 표본이 아님 (시연용 기술 결과).",
     }
-    (out_dir / "summary.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    # allow_nan=False: NaN이 들어가면 비표준 JSON으로 조용히 저장되지 않고 오류가 난다
+    (out_dir / "summary.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False),
+                                          encoding="utf-8")
 
 
 def main():
@@ -197,12 +207,12 @@ def main():
         images = index_images(args.images)
         pairs = read_pairs(args.pairs) if args.pairs else build_pairs(images)
         check_inputs(pairs, images)
+        out_dir = resolve_out_dir(args.out, datetime.now())  # 모델을 불러오기 전에 확인
     except (OSError, ValueError, KeyError) as err:
         parser.exit(1, f"입력을 확인해 주세요: {err}\n")
 
     config = ins.load_config()
     thresholds = ins.default_thresholds(config, ins.MODE_PAIR, args.version)
-    out_dir = Path(args.out) if args.out else REPO / "results" / f"selfie_identity_{datetime.now():%Y%m%d_%H%M%S}"
     print(f"{len(pairs)}쌍 · 사진 {len(images)}장 · 한 쌍 비교 · {ins.VERSION_NAMES[args.version]} · 기준값 {thresholds}")
 
     models = ins.load_models()
