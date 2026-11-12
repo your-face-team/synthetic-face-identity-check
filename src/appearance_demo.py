@@ -25,6 +25,12 @@ DESCRIPTIVE_NOTE = (
     "유형별 촬영 조건 구성도 다를 수 있으므로 요약값은 이 자료의 기술통계로만 해석합니다. "
     "독립 표본을 가정한 쌍 단위 부트스트랩 신뢰구간은 산출하지 않습니다."
 )
+ANGLE_COMPARISON_NOTE = (
+    "전체 결과에서 같은 그룹의 기준↔각도와 다른 그룹의 기준↔기준 조건을 선택한 사후 탐색입니다. "
+    "해당 조건의 모든 쌍을 포함했는지 확인하며, 사진을 재사용한 순서 대조 횟수는 독립 표본 수가 아닙니다. "
+    "사전 등록·일반화·신원 검사 결과가 아니며, 각도 외 촬영 조건의 영향도 배제하지 않습니다. "
+    "SSIM은 별도 요약값이며 1−LPIPS의 순서 결과를 SSIM의 전부 분리 결과로 해석하지 않습니다."
+)
 
 
 class AppearanceDataError(ValueError):
@@ -39,6 +45,7 @@ class AppearanceResults:
 
 
 def _text(value: Any, label: str, *, optional: bool = False) -> str | None:
+    """문자열의 길이·제어 문자를 확인하고 허용된 선택값 null을 보존한다."""
     if optional and value is None:
         return None
     if not isinstance(value, str) or not value.strip():
@@ -49,6 +56,7 @@ def _text(value: Any, label: str, *, optional: bool = False) -> str | None:
 
 
 def _score(value: Any, label: str) -> float:
+    """불리언·비유한 값을 제외하고 제공된 숫자를 실수로 읽는다."""
     # bool도 int의 하위형이므로 따로 제외한다. 1−LPIPS의 음수는 유효하다.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise AppearanceDataError(f"{label}: 유한한 숫자가 필요합니다.")
@@ -73,10 +81,12 @@ def _error_text(value: Any, label: str) -> str | None:
 
 
 def _reject_constant(value: str) -> None:
+    """JSON의 NaN·무한대 상수를 허용하지 않고 입력 오류를 알린다."""
     raise AppearanceDataError(f"JSON에 유효하지 않은 숫자 {value}가 있습니다.")
 
 
 def _unique_object(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    """중복 키를 거부하며 JSON 객체의 항목을 복원한다."""
     result = {}
     for key, value in items:
         if key in result:
@@ -86,6 +96,7 @@ def _unique_object(items: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _load_payload(payload: bytes | str | dict[str, Any]) -> dict[str, Any]:
+    """크기·인코딩·중복 키를 확인하며 결과 JSON 객체를 읽는다."""
     if isinstance(payload, bytes):
         if len(payload) > MAX_JSON_BYTES:
             raise AppearanceDataError("결과 파일은 10MB 이하로 올려 주세요.")
@@ -112,6 +123,7 @@ def _load_payload(payload: bytes | str | dict[str, Any]) -> dict[str, Any]:
 
 
 def _pair_key(left: str, right: str) -> tuple[str, str]:
+    """파일을 열지 않고 경로 표기와 순서를 정리해 중복 쌍의 키를 만든다."""
     # 경로를 열지 않고 표현만 정리하여 순서를 바꾼 중복 비교도 찾는다.
     return tuple(sorted(posixpath.normpath(p.replace("\\", "/")) for p in (left, right)))
 
@@ -236,12 +248,14 @@ def input_variant_label(metadata: dict[str, Any]) -> str:
 
 
 def result_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
+    """제공된 행의 전체 수와 계산 완료·미계산·실패 수를 센다."""
     rows = list(rows)
     return {"total": len(rows), **{status: sum(row["status"] == status for row in rows)
                                  for status in STATUS_NAMES}}
 
 
 def sample_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
+    """사용자 그룹 표기와 정규화한 파일명의 고유 개수를 센다."""
     rows = list(rows)
     return {
         "groups": len({row[key] for row in rows for key in ("left_group", "right_group")}),
@@ -251,12 +265,14 @@ def sample_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
 
 
 def condition_label(row: dict[str, Any]) -> str:
+    """두 촬영 조건이 같으면 하나로, 다르면 변화 방향으로 표시한다."""
     left, right = row["left_condition"], row["right_condition"]
     return left if left == right else f"{left} → {right}"
 
 
 def filter_rows(rows: Iterable[dict[str, Any]], *, pair_types: Iterable[str] | None = None,
                 conditions: Iterable[str] | None = None) -> list[dict[str, Any]]:
+    """선택한 비교 유형과 촬영 조건에 해당하는 제공 행을 고른다."""
     types = set(pair_types) if pair_types is not None else None
     selected_conditions = set(conditions) if conditions is not None else None
     return [row for row in rows if (types is None or row["pair_type"] in types)
@@ -284,7 +300,110 @@ def summarize_rows(rows: Iterable[dict[str, Any]], by: str = "pair_type") -> lis
     return result
 
 
+def angle_baseline_comparison(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """사용자 라벨과 기존 외형 점수만으로 지정 조건의 전체 순서를 대조한다.
+
+    parse_results로 검증한 전체 rows를 전달한다. 필터링한 일부 행으로 전수
+    여부를 추정하지 않는다. 구조가 불완전하거나 선택 행의 점수가 없으면
+    all_lower는 False가 아닌 None(판단 불가)을 반환한다.
+    """
+    rows = list(rows)
+    groups = sorted({row[key] for row in rows for key in ("left_group", "right_group")})
+    within = [row for row in rows if row["left_group"] == row["right_group"]
+              and {row["left_condition"], row["right_condition"]} == {"기준", "각도"}]
+    cross = [row for row in rows if row["left_group"] != row["right_group"]
+             and row["left_condition"] == row["right_condition"] == "기준"]
+    issues = []
+    if len(groups) < 2:
+        issues.append("전체 결과에 서로 다른 그룹이 2개 이상 있어야 합니다.")
+
+    # 사진은 열지 않는다. 모든 행의 경로와 사용자 라벨의 일관성을 확인한다.
+    baseline_sets: dict[str, set[str]] = {group: set() for group in groups}
+    image_owners: dict[str, set[str]] = {}
+    for row in rows:
+        for side in ("left", "right"):
+            group = row[f"{side}_group"]
+            filename = posixpath.normpath(row[f"{side}_image"].replace("\\", "/"))
+            image_owners.setdefault(filename, set()).add(group)
+            if row[f"{side}_condition"] == "기준":
+                baseline_sets[group].add(filename)
+    baseline_files = {}
+    for group, filenames in baseline_sets.items():
+        baseline_files[group] = next(iter(filenames)) if len(filenames) == 1 else None
+        if not filenames:
+            issues.append(f"{group}: 기준 파일이 없습니다.")
+        elif len(filenames) > 1:
+            issues.append(f"{group}: 기준 파일이 여러 개여서 일관되지 않습니다.")
+    if any(len(labels) > 1 for labels in image_owners.values()):
+        issues.append("동일한 이미지 파일에 서로 다른 그룹 라벨이 사용되었습니다.")
+
+    within_counts = dict.fromkeys(groups, 0)
+    for row in within:
+        within_counts[row["left_group"]] += 1
+    for group in groups:
+        count = within_counts[group]
+        if count != 1:
+            issues.append(f"{group}: 기준↔각도 쌍이 {count}개입니다. 그룹마다 정확히 1개가 필요합니다.")
+    cross_counts: dict[tuple[str, str], int] = {}
+    for row in cross:
+        key = tuple(sorted((row["left_group"], row["right_group"])))
+        cross_counts[key] = cross_counts.get(key, 0) + 1
+    expected_cross_count = len(groups) * (len(groups) - 1) // 2
+    missing_cross_count = expected_cross_count - len(cross_counts)
+    if missing_cross_count:
+        issues.append(f"기준↔기준의 서로 다른 그룹 조합이 {missing_cross_count}개 빠져 있습니다.")
+    duplicate_cross_count = sum(count != 1 for count in cross_counts.values())
+    if duplicate_cross_count:
+        issues.append(f"기준↔기준의 그룹 조합 {duplicate_cross_count}개에 중복 쌍이 있습니다. 조합마다 정확히 1개가 필요합니다.")
+    complete = not issues
+
+    def scored(row: dict[str, Any]) -> bool:
+        """완료 상태이며 두 외형 점수가 유한한 행인지 확인한다."""
+        return row["status"] == "ok" and all(
+            not isinstance(row.get(metric), bool)
+            and isinstance(row.get(metric), (int, float)) and math.isfinite(row[metric])
+            for metric in ("ssim", "lpips_similarity")
+        )
+
+    def summary(selected: list[dict[str, Any]]) -> dict[str, Any]:
+        """선택한 행의 상태 수와 완료된 외형 점수의 범위·중앙값을 정리한다."""
+        done = [row for row in selected if scored(row)]
+        result: dict[str, Any] = {"total": len(selected), "ok": len(done),
+                                  "not_calculated": sum(row["status"] == "not_calculated" for row in selected),
+                                  "error": sum(row["status"] == "error" for row in selected)}
+        for metric in ("ssim", "lpips_similarity"):
+            values = [row[metric] for row in done]
+            result[metric] = {"min": min(values) if values else None,
+                              "max": max(values) if values else None,
+                              "median": median(values) if values else None}
+        return result
+
+    selected = within + cross
+    all_selected_ok = bool(selected) and all(scored(row) for row in selected)
+    if not all_selected_ok:
+        issues.append("선택 조건에 미계산·계산 실패 또는 유효하지 않은 점수가 있어 전체 순서를 판단할 수 없습니다.")
+    comparable = complete and all_selected_ok
+    order_count = len(within) * len(cross)
+    lower_count = (sum(left["lpips_similarity"] < right["lpips_similarity"]
+                       for left in within for right in cross) if comparable else None)
+    return {
+        "groups": groups, "selected_count": len(selected),
+        "within_rows": within, "cross_rows": cross,
+        "within_summary": summary(within), "cross_summary": summary(cross),
+        "expected_within_count": len(groups), "expected_cross_count": expected_cross_count,
+        "baseline_files": baseline_files, "complete": complete, "all_selected_ok": all_selected_ok,
+        "comparable": comparable, "issues": issues,
+        "order_comparison_count": order_count, "evaluated_comparison_count": order_count if comparable else 0,
+        "lower_comparison_count": lower_count,
+        "all_lower": lower_count == order_count if comparable else None,
+        "margin": (min(row["lpips_similarity"] for row in cross)
+                   - max(row["lpips_similarity"] for row in within)) if comparable else None,
+        "scope_note": ANGLE_COMPARISON_NOTE,
+    }
+
+
 def format_score(value: float | None) -> str:
+    """제공 점수를 소수 네 자리로 표시하고 누락값은 대시로 남긴다."""
     return "—" if value is None else f"{value:.4f}"
 
 
@@ -302,9 +421,11 @@ def build_html_report(results: AppearanceResults) -> str:
     counts, sample = result_counts(results.rows), sample_counts(results.rows)
 
     def cell(value: Any) -> str:
+        """표 셀의 표시값을 HTML 특수 문자로부터 이스케이프한다."""
         return f"<td>{escape(str(value), quote=True)}</td>"
 
     def table(headers: list[str], values: Iterable[Iterable[Any]]) -> str:
+        """머리글과 행을 이스케이프해 HTML 표를 만든다."""
         head = "".join(f"<th>{escape(header)}</th>" for header in headers)
         body = "".join("<tr>" + "".join(cell(value) for value in row) + "</tr>" for row in values)
         return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
@@ -327,6 +448,44 @@ def build_html_report(results: AppearanceResults) -> str:
             for item in summarize_rows(results.rows, by)
         ))
         summaries.append(f"<h2>{title}</h2>{summary_table}")
+    angle = angle_baseline_comparison(results.rows)
+    angle_tables = []
+    angle_summary_values = []
+    for key, title in (("within", "같은 그룹 · 기준↔각도"), ("cross", "다른 그룹 · 기준↔기준")):
+        selected = angle[f"{key}_rows"]
+        angle_tables.append(f"<h3>{escape(title)}: 선택 조건 전체 {len(selected)}쌍</h3>" + table(
+            ["비교 번호", "그룹", "조건", "왼쪽 파일", "오른쪽 파일", "상태", "SSIM", "1−LPIPS"], (
+                [row["pair_id"], f"{row['left_group']} ↔ {row['right_group']}", condition_label(row),
+                 row["left_image"], row["right_image"], STATUS_NAMES[row["status"]],
+                 format_score(row["ssim"]), format_score(row["lpips_similarity"])]
+                for row in selected)))
+        summary = angle[f"{key}_summary"]
+        ssim, lpips = summary["ssim"], summary["lpips_similarity"]
+        angle_summary_values.append([
+            title, summary["total"], summary["ok"], summary["not_calculated"], summary["error"],
+            format_score(ssim["median"]), f"{format_score(ssim['min'])} ~ {format_score(ssim['max'])}",
+            format_score(lpips["median"]), f"{format_score(lpips['min'])} ~ {format_score(lpips['max'])}"])
+    if angle["all_lower"] is None:
+        angle_finding = "자료가 완전하지 않아 1−LPIPS의 전체 순서 판단을 보류합니다."
+    else:
+        angle_finding = (
+            "선택 조건에서 같은 그룹 기준↔각도의 1−LPIPS가 다른 그룹 기준↔기준보다 모든 순서 대조에서 엄격히 낮습니다."
+            if angle["all_lower"] else
+            "선택 조건에서 같은 그룹 기준↔각도의 1−LPIPS가 다른 그룹 기준↔기준보다 모두 낮지는 않습니다.")
+        angle_finding += (f" 더 낮은 순서 대조 {angle['lower_comparison_count']}/{angle['evaluated_comparison_count']}회. "
+                          "이 횟수는 독립 표본 수가 아닙니다.")
+    angle_issues = ("<ul>" + "".join(f"<li>{escape(issue)}</li>" for issue in angle["issues"]) + "</ul>"
+                    if angle["issues"] else "<p>모든 그룹의 기준 파일과 지정 조건의 조합 완전성을 확인했습니다.</p>")
+    angle_section = (
+        "<h2>기준↔각도 조건과 기준↔기준 조건의 전체 비교</h2>"
+        f"<p class=\"note\">{escape(angle['scope_note'])}</p>"
+        f"<p>전체 {counts['total']}쌍 중 지정 조건 {angle['selected_count']}쌍을 선택했습니다. "
+        f"전체 그룹을 기준으로 필요한 쌍: 기준↔각도 {angle['expected_within_count']}쌍, "
+        f"기준↔기준 {angle['expected_cross_count']}쌍.</p>"
+        f"{angle_issues}<p><strong>{escape(angle_finding)}</strong></p>"
+        + table(["조건", "전체 쌍", "완료", "미계산", "실패", "SSIM 중앙값", "SSIM 범위",
+                 "1−LPIPS 중앙값", "1−LPIPS 범위"], angle_summary_values)
+        + "".join(angle_tables))
     metadata = escape(json.dumps(results.metadata, ensure_ascii=False, indent=2), quote=True)
     return f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -341,5 +500,5 @@ th{{background:#eef1f5}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;backgro
 <p>전체 {counts['total']}쌍 · 계산 완료 {counts['ok']}쌍 · 미계산 {counts['not_calculated']}쌍 · 계산 실패 {counts['error']}쌍<br>
 사용자 표기 {sample['groups']}개 그룹 · 고유 파일명 {sample['images']}개</p>
 <p>{escape(COMPARISON_NOTE)}<br>{escape(DESCRIPTIVE_NOTE)} 미계산·실패 점수는 중앙값과 범위에서 제외했습니다.</p>
-<h2>전체 비교 결과</h2>{detail}{''.join(summaries)}<h2>실행 환경과 출처</h2><pre>{metadata}</pre>
+{angle_section}<h2>전체 비교 결과</h2>{detail}{''.join(summaries)}<h2>실행 환경과 출처</h2><pre>{metadata}</pre>
 </body></html>"""

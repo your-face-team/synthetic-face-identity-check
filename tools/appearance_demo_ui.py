@@ -11,6 +11,7 @@ from src import appearance_demo as demo
 
 
 def _result_table(rows):
+    """제공 외형 결과를 파일명·상태·점수·출처가 있는 표시용 표로 만든다."""
     return pd.DataFrame([{
         "비교 번호": row["pair_id"], "유형": demo.PAIR_TYPE_NAMES.get(row["pair_type"], row["pair_type"]),
         "조건": demo.condition_label(row), "왼쪽 그룹": row["left_group"], "오른쪽 그룹": row["right_group"],
@@ -22,6 +23,7 @@ def _result_table(rows):
 
 
 def _summary_table(rows, by):
+    """제공 외형 결과의 유형별 또는 조건별 요약을 표시용 표로 만든다."""
     return pd.DataFrame([{
         "구분": demo.PAIR_TYPE_NAMES.get(item["group"], item["group"]) if by == "pair_type" else item["group"],
         "전체 쌍": item["total"], "완료 n": item["n"],
@@ -32,8 +34,52 @@ def _summary_table(rows, by):
     } for item in demo.summarize_rows(rows, by)])
 
 
+def _render_angle_baseline_comparison(rows):
+    """선택 필터를 적용하기 전 자료에서 두 조건의 모든 조합을 비교한다."""
+    comparison = demo.angle_baseline_comparison(rows)
+    st.subheader("각도 변화와 다른 라벨 정면의 전체 조건 비교")
+    st.caption(comparison["scope_note"])
+    st.caption(f"업로드한 전체 {len(rows)}쌍 중 지정 조건 {comparison['selected_count']}쌍. "
+               f"필요한 조합: 같은 라벨 기준↔각도 {comparison['expected_within_count']}쌍 · "
+               f"다른 라벨 기준↔기준 {comparison['expected_cross_count']}쌍. 선택 필터와 관계없이 집계합니다.")
+    if comparison["comparable"]:
+        if comparison["all_lower"]:
+            st.success("이 조건의 모든 각도 변화 쌍이 다른 라벨 정면 쌍보다 1−LPIPS가 낮습니다.")
+        else:
+            st.info("이 자료에서는 모든 각도 변화 쌍의 1−LPIPS가 낮다는 주장이 성립하지 않습니다.")
+        st.caption(f"점수 순서 대조 {comparison['lower_comparison_count']}/{comparison['evaluated_comparison_count']}회. "
+                   "대조 횟수는 독립 표본 수가 아닙니다. 동일인 판별·유출 탐지 비율로 해석하지 않습니다.")
+    else:
+        st.warning("누락·미계산·계산 실패 또는 구성 불일치가 있어 전체 순서 판단을 보류합니다.")
+        st.text("\n".join(comparison["issues"]))
+    summaries = []
+    plot_rows = []
+    for key, title in (("within", "같은 라벨 · 기준↔각도"), ("cross", "다른 라벨 · 기준↔기준")):
+        summary = comparison[f"{key}_summary"]
+        score = summary["lpips_similarity"]
+        summaries.append({"비교 조건": title, "전체 쌍": summary["total"], "계산 완료": summary["ok"],
+                          "1−LPIPS 중앙값": demo.format_score(score["median"]),
+                          "1−LPIPS 범위": f"{demo.format_score(score['min'])} ~ {demo.format_score(score['max'])}"})
+        plot_rows.extend({"비교 번호": row["pair_id"], "비교 조건": title,
+                          "1−LPIPS": row["lpips_similarity"]}
+                         for row in comparison[f"{key}_rows"] if row["status"] == "ok")
+    st.dataframe(pd.DataFrame(summaries), width="stretch", hide_index=True)
+    if plot_rows:
+        st.scatter_chart(pd.DataFrame(plot_rows), x="1−LPIPS", y="비교 조건", color="비교 조건", height=230)
+    with st.expander("해당 조건의 모든 쌍과 점수"):
+        st.dataframe(_result_table(comparison["within_rows"] + comparison["cross_rows"]),
+                     width="stretch", hide_index=True)
+    st.caption("1−LPIPS의 순서만 대조합니다. SSIM에도 같은 결론을 자동 적용하지 않습니다. "
+               "기존 49쌍의 전체 결과와 분포를 함께 확인하세요.")
+
+
 def render_appearance_demo():
     """검사 앱이 페이지 설정을 한 뒤 호출하는 외형 결과 전용 화면."""
+    source = st.radio("자료 종류", ["기존 외형 결과", "담당자 제공 통합 결과"], key="demo_result_source")
+    if source == "담당자 제공 통합 결과":
+        from tools.provided_demo_ui import render_provided_demo
+        render_provided_demo()
+        return
     st.title("우리 사진 · 외형 점수 시연")
     st.caption(demo.SCOPE_NOTE)
     uploaded = st.file_uploader("계산 결과 JSON 선택", type=["json"], key="appearance_demo_json",
@@ -70,6 +116,8 @@ def render_appearance_demo():
     if counts["not_calculated"] or counts["error"]:
         st.info("미계산·실패 점수는 빈칸으로 남기며, 중앙값과 범위 계산에서 제외합니다.")
     st.caption(demo.COMPARISON_NOTE)
+
+    _render_angle_baseline_comparison(results.rows)
 
     st.subheader("비교할 쌍 고르기")
     all_types = sorted({row["pair_type"] for row in results.rows})

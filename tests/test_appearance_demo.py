@@ -1,6 +1,7 @@
 """이미 계산한 숫자만으로 결과 읽기·미계산 구분·안전한 보고서를 확인한다."""
 
 import copy
+from itertools import combinations
 import json
 import math
 import unittest
@@ -13,6 +14,214 @@ def pair(index=1, *, status="ok", ssim=0.0, lpips_similarity=-0.2):
             "left_group": "A", "right_group": "B", "left_condition": "기준", "right_condition": "기준",
             "left_image": f"112/A_{index}.png", "right_image": f"112/B_{index}.png", "status": status,
             "ssim": ssim, "lpips_similarity": lpips_similarity}
+
+
+def angle_rows():
+    """실제 결과와 무관한 세 그룹의 완전 조합을 만든다."""
+    rows = []
+    for index, group in enumerate(("A", "B", "C"), start=1):
+        row = pair(f"within_{group}", ssim=.8 - index * .1, lpips_similarity=index * .1)
+        row.update(pair_type="within_group_condition_change", left_group=group, right_group=group,
+                   left_condition="기준", right_condition="각도",
+                   left_image=f"112/{group}_기준.png", right_image=f"112/{group}_각도.png")
+        rows.append(row)
+    for index, (left, right) in enumerate(combinations(("A", "B", "C"), 2)):
+        row = pair(f"cross_{left}_{right}", ssim=.2 + index * .1, lpips_similarity=.6 + index * .1)
+        row.update(left_group=left, right_group=right, left_image=f"112/{left}_기준.png",
+                   right_image=f"112/{right}_기준.png")
+        rows.append(row)
+    return rows
+
+
+class AngleBaselineComparisonTests(unittest.TestCase):
+    def comparison(self, rows):
+        return demo.angle_baseline_comparison(demo.parse_results({"rows": rows}).rows)
+
+    def test_complete_condition_sets_are_not_selected_representative_pairs(self):
+        rows = angle_rows()
+        original = copy.deepcopy(rows)
+        result = self.comparison(rows)
+        self.assertEqual(rows, original)
+        self.assertEqual(result["groups"], ["A", "B", "C"])
+        self.assertEqual(result["selected_count"], 6)
+        self.assertEqual(result["expected_within_count"], 3)
+        self.assertEqual(result["expected_cross_count"], 3)
+        self.assertTrue(result["complete"])
+        self.assertTrue(result["all_selected_ok"])
+        self.assertTrue(result["comparable"])
+        self.assertTrue(result["all_lower"])
+        self.assertEqual(result["order_comparison_count"], 9)
+        self.assertEqual(result["evaluated_comparison_count"], 9)
+        self.assertEqual(result["lower_comparison_count"], 9)
+        self.assertAlmostEqual(result["margin"], .3)
+        self.assertEqual(result["issues"], [])
+        summary = result["within_summary"]
+        self.assertEqual((summary["total"], summary["ok"], summary["error"]), (3, 3, 0))
+        self.assertAlmostEqual(summary["lpips_similarity"]["min"], .1)
+        self.assertAlmostEqual(summary["lpips_similarity"]["median"], .2)
+        self.assertAlmostEqual(summary["lpips_similarity"]["max"], .3)
+
+    def test_reversed_rows_and_normalized_baseline_paths_are_supported(self):
+        rows = angle_rows()
+        for row in (rows[1], rows[3]):
+            for suffix in ("group", "condition", "image"):
+                row[f"left_{suffix}"], row[f"right_{suffix}"] = row[f"right_{suffix}"], row[f"left_{suffix}"]
+        rows[0]["left_image"] = "112\\A_기준.png"
+        result = self.comparison(rows)
+        self.assertTrue(result["all_lower"])
+        self.assertEqual(result["baseline_files"]["A"], "112/A_기준.png")
+
+    def test_equal_or_overlapping_lpips_scores_are_not_all_lower(self):
+        for within_value in (.6, .65):
+            with self.subTest(within_value=within_value):
+                rows = angle_rows()
+                rows[0]["lpips_similarity"] = within_value
+                result = self.comparison(rows)
+                self.assertTrue(result["comparable"])
+                self.assertFalse(result["all_lower"])
+                self.assertEqual(result["lower_comparison_count"], 8)
+                self.assertLessEqual(result["margin"], 0)
+
+    def test_missing_angle_or_cross_group_combination_blocks_full_order_claim(self):
+        for index in (0, 3):
+            with self.subTest(missing_index=index):
+                rows = angle_rows()
+                rows.pop(index)
+                result = self.comparison(rows)
+                self.assertFalse(result["complete"])
+                self.assertFalse(result["comparable"])
+                self.assertIsNone(result["all_lower"])
+                self.assertIsNone(result["lower_comparison_count"])
+                self.assertIsNone(result["margin"])
+                self.assertEqual(result["evaluated_comparison_count"], 0)
+                self.assertTrue(result["issues"])
+
+    def test_duplicate_angle_and_cross_combinations_are_not_complete(self):
+        for index in (0, 3):
+            with self.subTest(duplicate_index=index):
+                rows = angle_rows()
+                duplicate = copy.deepcopy(rows[index])
+                duplicate["pair_id"] += "_duplicate"
+                rows.append(duplicate)
+                # 파일 쌍 중복은 parser도 거부한다. helper의 조합 검사도 별도로 확인한다.
+                result = demo.angle_baseline_comparison(rows)
+                self.assertFalse(result["complete"])
+                self.assertIsNone(result["all_lower"])
+
+    def test_pending_or_failed_selected_row_preserves_partial_summary_without_claim(self):
+        for status in ("not_calculated", "error"):
+            for index, selected in ((0, "within"), (3, "cross")):
+                with self.subTest(status=status, selected=selected):
+                    rows = angle_rows()
+                    rows[index].update(status=status, ssim=None, lpips_similarity=None)
+                    result = self.comparison(rows)
+                    self.assertTrue(result["complete"])
+                    self.assertFalse(result["all_selected_ok"])
+                    self.assertFalse(result["comparable"])
+                    self.assertIsNone(result["all_lower"])
+                    self.assertEqual(result[f"{selected}_summary"]["ok"], 2)
+                    self.assertEqual(result[f"{selected}_summary"][status], 1)
+
+    def test_unselected_failure_does_not_invalidate_selected_condition_scores(self):
+        rows = angle_rows()
+        other = copy.deepcopy(rows[0])
+        other.update(pair_id="other", right_condition="표정", right_image="112/A_표정.png",
+                     status="error", ssim=None, lpips_similarity=None)
+        result = self.comparison(rows + [other])
+        self.assertEqual(result["selected_count"], 6)
+        self.assertTrue(result["all_lower"])
+
+    def test_group_with_no_baseline_is_not_silently_ignored(self):
+        rows = angle_rows()
+        other = copy.deepcopy(rows[0])
+        other.update(pair_id="extra_group", left_group="D", right_group="D", left_condition="표정",
+                     left_image="112/D_표정.png", right_image="112/D_각도.png")
+        result = self.comparison(rows + [other])
+        self.assertEqual(result["groups"], ["A", "B", "C", "D"])
+        self.assertIsNone(result["baseline_files"]["D"])
+        self.assertFalse(result["complete"])
+        self.assertIsNone(result["all_lower"])
+        self.assertTrue(any("D: 기준 파일이 없습니다" in issue for issue in result["issues"]))
+
+    def test_inconsistent_baseline_file_blocks_claim_even_with_complete_group_pairs(self):
+        rows = angle_rows()
+        rows[0]["left_image"] = "112/A_다른기준.png"
+        result = self.comparison(rows)
+        self.assertEqual(result["selected_count"], 6)
+        self.assertIsNone(result["baseline_files"]["A"])
+        self.assertFalse(result["complete"])
+        self.assertIsNone(result["all_lower"])
+        self.assertTrue(any("일관되지" in issue for issue in result["issues"]))
+
+    def test_shared_baseline_filename_across_group_labels_blocks_claim(self):
+        rows = angle_rows()
+        for row in rows:
+            for side in ("left", "right"):
+                if row[f"{side}_image"] == "112/B_기준.png":
+                    row[f"{side}_image"] = "112/A_기준.png"
+        result = demo.angle_baseline_comparison(rows)
+        self.assertFalse(result["complete"])
+        self.assertIsNone(result["all_lower"])
+        self.assertTrue(any("서로 다른 그룹 라벨" in issue for issue in result["issues"]))
+
+    def test_shared_angle_file_across_groups_blocks_claim_after_path_normalization(self):
+        rows = angle_rows()
+        rows[0]["right_image"] = "112/shared_angle.png"
+        rows[1]["right_image"] = "112\\nested\\..\\shared_angle.png"
+        result = self.comparison(rows)
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["comparable"])
+        self.assertIsNone(result["all_lower"])
+        self.assertEqual(result["evaluated_comparison_count"], 0)
+        self.assertTrue(any("동일한 이미지 파일" in issue for issue in result["issues"]))
+
+    def test_another_groups_baseline_reused_as_angle_file_blocks_claim(self):
+        rows = angle_rows()
+        # 이 입력은 parser의 중복 파일 쌍 검사도 막지만 helper에서도 소유권을 확인한다.
+        rows[1]["right_image"] = "112/./A_기준.png"
+        result = demo.angle_baseline_comparison(rows)
+        self.assertFalse(result["complete"])
+        self.assertIsNone(result["all_lower"])
+        self.assertTrue(any("동일한 이미지 파일" in issue for issue in result["issues"]))
+
+    def test_file_ownership_collision_in_unselected_condition_also_blocks_claim(self):
+        rows = angle_rows()
+        other = copy.deepcopy(rows[2])
+        other.update(pair_id="conflicting_expression", right_condition="표정",
+                     right_image="112/A_각도.png")
+        result = self.comparison(rows + [other])
+        self.assertEqual(result["selected_count"], 6)
+        self.assertFalse(result["complete"])
+        self.assertIsNone(result["all_lower"])
+        self.assertTrue(any("동일한 이미지 파일" in issue for issue in result["issues"]))
+
+    def test_empty_input_has_no_vacuous_true_or_crashing_html(self):
+        result = demo.angle_baseline_comparison([])
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["comparable"])
+        self.assertIsNone(result["all_lower"])
+        self.assertIsNone(result["within_summary"]["lpips_similarity"]["median"])
+        report = demo.build_html_report(demo.AppearanceResults((), {}, "rows"))
+        self.assertIn("판단을 보류합니다", report)
+
+    def test_html_reports_all_condition_rows_and_explains_scope(self):
+        result = demo.parse_results({"rows": angle_rows()})
+        report = demo.build_html_report(result)
+        self.assertIn("기준↔각도 조건과 기준↔기준 조건의 전체 비교", report)
+        self.assertIn("모든 순서 대조에서 엄격히 낮습니다", report)
+        self.assertIn("9/9회", report)
+        self.assertIn("독립 표본 수가 아닙니다", report)
+        self.assertIn("사후 탐색", report)
+        self.assertIn("SSIM의 전부 분리 결과로 해석하지 않습니다", report)
+        for row in result.rows:
+            self.assertIn(row["pair_id"], report)
+
+    def test_incomplete_html_does_not_claim_all_lower(self):
+        rows = angle_rows()
+        rows[0].update(status="error", ssim=None, lpips_similarity=None)
+        report = demo.build_html_report(demo.parse_results({"rows": rows}))
+        self.assertIn("판단을 보류합니다", report)
+        self.assertNotIn("모든 순서 대조에서 엄격히 낮습니다", report)
 
 
 class AppearanceDemoTests(unittest.TestCase):
