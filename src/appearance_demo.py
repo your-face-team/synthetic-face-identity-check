@@ -45,6 +45,7 @@ class AppearanceResults:
 
 
 def _text(value: Any, label: str, *, optional: bool = False) -> str | None:
+    """문자열의 길이·제어 문자를 확인하고 허용된 선택값 null을 보존한다."""
     if optional and value is None:
         return None
     if not isinstance(value, str) or not value.strip():
@@ -55,6 +56,7 @@ def _text(value: Any, label: str, *, optional: bool = False) -> str | None:
 
 
 def _score(value: Any, label: str) -> float:
+    """불리언·비유한 값을 제외하고 제공된 숫자를 실수로 읽는다."""
     # bool도 int의 하위형이므로 따로 제외한다. 1−LPIPS의 음수는 유효하다.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise AppearanceDataError(f"{label}: 유한한 숫자가 필요합니다.")
@@ -79,10 +81,12 @@ def _error_text(value: Any, label: str) -> str | None:
 
 
 def _reject_constant(value: str) -> None:
+    """JSON의 NaN·무한대 상수를 허용하지 않고 입력 오류를 알린다."""
     raise AppearanceDataError(f"JSON에 유효하지 않은 숫자 {value}가 있습니다.")
 
 
 def _unique_object(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    """중복 키를 거부하며 JSON 객체의 항목을 복원한다."""
     result = {}
     for key, value in items:
         if key in result:
@@ -92,6 +96,7 @@ def _unique_object(items: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _load_payload(payload: bytes | str | dict[str, Any]) -> dict[str, Any]:
+    """크기·인코딩·중복 키를 확인하며 결과 JSON 객체를 읽는다."""
     if isinstance(payload, bytes):
         if len(payload) > MAX_JSON_BYTES:
             raise AppearanceDataError("결과 파일은 10MB 이하로 올려 주세요.")
@@ -118,6 +123,7 @@ def _load_payload(payload: bytes | str | dict[str, Any]) -> dict[str, Any]:
 
 
 def _pair_key(left: str, right: str) -> tuple[str, str]:
+    """파일을 열지 않고 경로 표기와 순서를 정리해 중복 쌍의 키를 만든다."""
     # 경로를 열지 않고 표현만 정리하여 순서를 바꾼 중복 비교도 찾는다.
     return tuple(sorted(posixpath.normpath(p.replace("\\", "/")) for p in (left, right)))
 
@@ -242,12 +248,14 @@ def input_variant_label(metadata: dict[str, Any]) -> str:
 
 
 def result_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
+    """제공된 행의 전체 수와 계산 완료·미계산·실패 수를 센다."""
     rows = list(rows)
     return {"total": len(rows), **{status: sum(row["status"] == status for row in rows)
                                  for status in STATUS_NAMES}}
 
 
 def sample_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
+    """사용자 그룹 표기와 정규화한 파일명의 고유 개수를 센다."""
     rows = list(rows)
     return {
         "groups": len({row[key] for row in rows for key in ("left_group", "right_group")}),
@@ -257,12 +265,14 @@ def sample_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
 
 
 def condition_label(row: dict[str, Any]) -> str:
+    """두 촬영 조건이 같으면 하나로, 다르면 변화 방향으로 표시한다."""
     left, right = row["left_condition"], row["right_condition"]
     return left if left == right else f"{left} → {right}"
 
 
 def filter_rows(rows: Iterable[dict[str, Any]], *, pair_types: Iterable[str] | None = None,
                 conditions: Iterable[str] | None = None) -> list[dict[str, Any]]:
+    """선택한 비교 유형과 촬영 조건에 해당하는 제공 행을 고른다."""
     types = set(pair_types) if pair_types is not None else None
     selected_conditions = set(conditions) if conditions is not None else None
     return [row for row in rows if (types is None or row["pair_type"] in types)
@@ -348,6 +358,7 @@ def angle_baseline_comparison(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
     complete = not issues
 
     def scored(row: dict[str, Any]) -> bool:
+        """완료 상태이며 두 외형 점수가 유한한 행인지 확인한다."""
         return row["status"] == "ok" and all(
             not isinstance(row.get(metric), bool)
             and isinstance(row.get(metric), (int, float)) and math.isfinite(row[metric])
@@ -355,6 +366,7 @@ def angle_baseline_comparison(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
         )
 
     def summary(selected: list[dict[str, Any]]) -> dict[str, Any]:
+        """선택한 행의 상태 수와 완료된 외형 점수의 범위·중앙값을 정리한다."""
         done = [row for row in selected if scored(row)]
         result: dict[str, Any] = {"total": len(selected), "ok": len(done),
                                   "not_calculated": sum(row["status"] == "not_calculated" for row in selected),
@@ -391,6 +403,7 @@ def angle_baseline_comparison(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
 
 
 def format_score(value: float | None) -> str:
+    """제공 점수를 소수 네 자리로 표시하고 누락값은 대시로 남긴다."""
     return "—" if value is None else f"{value:.4f}"
 
 
@@ -408,9 +421,11 @@ def build_html_report(results: AppearanceResults) -> str:
     counts, sample = result_counts(results.rows), sample_counts(results.rows)
 
     def cell(value: Any) -> str:
+        """표 셀의 표시값을 HTML 특수 문자로부터 이스케이프한다."""
         return f"<td>{escape(str(value), quote=True)}</td>"
 
     def table(headers: list[str], values: Iterable[Iterable[Any]]) -> str:
+        """머리글과 행을 이스케이프해 HTML 표를 만든다."""
         head = "".join(f"<th>{escape(header)}</th>" for header in headers)
         body = "".join("<tr>" + "".join(cell(value) for value in row) + "</tr>" for row in values)
         return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"

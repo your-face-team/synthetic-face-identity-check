@@ -29,6 +29,7 @@ class ProvidedReport:
 
 
 def _object(value, required, label, optional=()):
+    """객체의 필수 항목과 허용 항목을 확인한다."""
     if not isinstance(value, dict):
         raise ProvidedReportError(f"{label}: 객체가 필요합니다.")
     required = set(required.split())
@@ -39,6 +40,7 @@ def _object(value, required, label, optional=()):
 
 
 def _text(value, label):
+    """비어 있지 않은 표시 문자열의 길이와 제어 문자를 확인한다."""
     if (not isinstance(value, str) or not value.strip() or len(value) > 8192
             or any(ord(char) < 32 and char not in "\n\t" for char in value)):
         raise ProvidedReportError(f"{label}: 비어 있지 않은 문자열이 필요합니다.")
@@ -46,12 +48,14 @@ def _text(value, label):
 
 
 def _count(value, label):
+    """불리언을 제외한 0 이상의 제공 정수만 허용한다."""
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ProvidedReportError(f"{label}: 0 이상의 정수가 필요합니다.")
     return value
 
 
 def _number(value, label, nullable=False):
+    """유한한 제공 숫자를 확인하고 허용된 누락값은 보존한다."""
     if nullable and value is None:
         return None
     try:
@@ -64,6 +68,7 @@ def _number(value, label, nullable=False):
 
 
 def _unique_object(items):
+    """중복 키를 거부하며 제공 JSON 객체를 복원한다."""
     result = {}
     for key, value in items:
         if key in result:
@@ -161,22 +166,26 @@ def parse_report(payload: bytes | str | dict) -> ProvidedReport:
 
 
 def export_json(report: ProvidedReport) -> str:
+    """제공 수치·판정·출처를 보존한 UTF-8용 JSON 문자열을 만든다."""
     return json.dumps(report.data, ensure_ascii=False, indent=2, allow_nan=False)
 
 
 def summary_table(report: ProvidedReport) -> list[dict]:
+    """담당자가 제공한 유형별 집계를 표시용 열 이름으로 옮긴다."""
     labels = ("제공 구분", "제공 요약 쌍 수", "제공 신원 기준 이상", "제공 경고", "제공 외형 기준 이상", "제공 두 기준 미만")
     keys = ("label", "pairs", "reported_identity_above", "reported_warning", "reported_appearance_exceed", "reported_below_both")
     return [dict(zip(labels, (row[key] for key in keys))) for row in report.data["summary_rows"]]
 
 
 def condition_table(report: ProvidedReport) -> list[dict]:
+    """담당자가 제공한 조건별 집계를 표시용 열 이름으로 옮긴다."""
     labels = ("제공 조건", "제공 요약 쌍 수", "제공 후보 수", "제공 신원 점수 최솟값", "제공 신원 점수 최댓값")
     keys = ("condition", "pairs", "reported_candidates", "identity_min", "identity_max")
     return [dict(zip(labels, (row[key] for key in keys))) for row in report.data["condition_rows"]]
 
 
 def detail_table(report: ProvidedReport, kind="within") -> list[dict]:
+    """선택한 그룹 유형의 제공 점수와 판정 원문을 표 행으로 옮긴다."""
     if kind not in ("within", "cross"):
         raise ValueError("kind는 within 또는 cross여야 합니다.")
     labels = ["사용자 그룹", "조건"] if kind == "within" else ["사용자 쌍 라벨"]
@@ -187,10 +196,13 @@ def detail_table(report: ProvidedReport, kind="within") -> list[dict]:
 
 
 def build_html_report(report: ProvidedReport) -> str:
+    """제공 자료와 범위·출처·해석 한계를 사진 없는 HTML 보고서로 만든다."""
     def text(value):
+        """누락값 표기를 유지하며 HTML 표시 문자열을 이스케이프한다."""
         return escape("미제공" if value is None else str(value), quote=True)
 
     def table(rows):
+        """제공 행을 이스케이프한 HTML 표로 만들고 빈 자료는 안내한다."""
         if not rows:
             return "<p>제공된 상세 행이 없습니다.</p>"
         header = "".join(f"<th>{text(key)}</th>" for key in rows[0])

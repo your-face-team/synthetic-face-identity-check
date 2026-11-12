@@ -75,7 +75,7 @@ def condition_plot(report, output):
     fig.suptitle(label("조건별 외형 검사 사각지대 후보"), fontsize=20, fontweight="bold", y=.95)
     fig.text(.5, .85, label(f"같은 참가자 {sum(totals)}쌍 중 {sum(counts)}쌍 · 지오가 제공한 시연 결과"), ha="center", fontsize=13)
     totals_reported = report.data["reported_totals"]
-    fig.text(.07, .09, label("노션에 제공된 집계의 시각화. 이 도구는 얼굴 비교나 기준값 판정을 다시 수행하지 않음.\n"
+    fig.text(.07, .09, label("담당자 제공 집계의 시각화. 이 도구는 얼굴 비교나 기준값 판정을 다시 수행하지 않음.\n"
                             f"{totals_reported['participants']}명·사진 {totals_reported['images']}장을 반복 사용한 시연이며, 일반적인 유출률·검사 성능을 뜻하지 않음."), fontsize=11, linespacing=1.7)
     for suffix in ("png", "svg"):
         fig.savefig(output / f"조건별_제공후보_집계.{suffix}", dpi=180, facecolor="white")
@@ -118,6 +118,7 @@ def scores_plot(report, output):
 
 
 def main():
+    """제공 JSON을 검증해 표·그래프·HTML과 출처 파일 목록을 새 폴더에 저장한다."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

@@ -11,6 +11,7 @@ from src import appearance_demo as demo
 
 
 def _result_table(rows):
+    """제공 외형 결과를 파일명·상태·점수·출처가 있는 표시용 표로 만든다."""
     return pd.DataFrame([{
         "비교 번호": row["pair_id"], "유형": demo.PAIR_TYPE_NAMES.get(row["pair_type"], row["pair_type"]),
         "조건": demo.condition_label(row), "왼쪽 그룹": row["left_group"], "오른쪽 그룹": row["right_group"],
@@ -22,6 +23,7 @@ def _result_table(rows):
 
 
 def _summary_table(rows, by):
+    """제공 외형 결과의 유형별 또는 조건별 요약을 표시용 표로 만든다."""
     return pd.DataFrame([{
         "구분": demo.PAIR_TYPE_NAMES.get(item["group"], item["group"]) if by == "pair_type" else item["group"],
         "전체 쌍": item["total"], "완료 n": item["n"],
