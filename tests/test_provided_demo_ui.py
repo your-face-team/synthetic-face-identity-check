@@ -4,10 +4,16 @@ import builtins
 import json
 
 import pandas as pd
+import pytest
 from streamlit.testing.v1 import AppTest
 
 
 SCRIPT = "from tools.appearance_demo_ui import render_appearance_demo\nrender_appearance_demo()"
+# 앱 자체가 아니라 업로드 위젯을 조작하는 테스트 API의 지원 여부를 확인한다.
+requires_file_uploader = pytest.mark.skipif(
+    not hasattr(AppTest, "file_uploader"),
+    reason="설치된 Streamlit의 AppTest가 file_uploader를 지원하지 않아 업로드 화면 테스트를 건너뜁니다.",
+)
 
 
 def fake_report():
@@ -59,6 +65,7 @@ def visible_text(app):
     return "\n".join(text)
 
 
+@requires_file_uploader
 def test_default_source_keeps_existing_appearance_screen():
     app = AppTest.from_string(SCRIPT).run()
     assert not app.exception
@@ -68,6 +75,7 @@ def test_default_source_keeps_existing_appearance_screen():
     assert "담당자 제공 통합 결과" not in [item.value for item in app.title]
 
 
+@requires_file_uploader
 def test_provided_screen_without_upload_does_not_show_existing_statistics():
     app = provided_app()
     assert not app.exception
@@ -79,6 +87,7 @@ def test_provided_screen_without_upload_does_not_show_existing_statistics():
     assert "YuNet" not in text
 
 
+@requires_file_uploader
 def test_provided_values_and_conflict_note_display_without_model_imports(monkeypatch):
     original_import = builtins.__import__
 
@@ -107,6 +116,7 @@ def test_provided_values_and_conflict_note_display_without_model_imports(monkeyp
     assert len(app.get("download_button")) == 2
 
 
+@requires_file_uploader
 def test_null_provided_values_stay_blank_and_are_not_drawn_as_zero():
     payload = fake_report()
     payload["within_rows"][0].update(identity=None, ssim=None, lpips_similarity=None)
@@ -119,6 +129,7 @@ def test_null_provided_values_stay_blank_and_are_not_drawn_as_zero():
     assert any("모두 미제공" in item.value for item in app.info)
 
 
+@requires_file_uploader
 def test_provided_chart_keeps_numeric_row_order_and_original_numbers_after_missing_values():
     import pyarrow as pa
 
@@ -150,6 +161,7 @@ def test_provided_chart_keeps_numeric_row_order_and_original_numbers_after_missi
     assert expected_rows[-1] == 20
 
 
+@requires_file_uploader
 def test_invalid_provided_json_shows_error_without_old_result_or_downloads():
     app = provided_app(b"{")
     assert not app.exception
@@ -157,6 +169,7 @@ def test_invalid_provided_json_shows_error_without_old_result_or_downloads():
     assert not app.dataframe and not app.get("download_button")
 
 
+@requires_file_uploader
 def test_source_switch_does_not_reuse_prior_appearance_result():
     app = AppTest.from_string(SCRIPT).run()
     old = {"input_variant": "face_aligned_112", "detector": {"name": "YuNet"},
