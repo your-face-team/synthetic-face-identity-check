@@ -65,26 +65,34 @@ def visible_text(app):
     return "\n".join(text)
 
 
-@requires_file_uploader
 def test_default_source_keeps_existing_appearance_screen():
     app = AppTest.from_string(SCRIPT).run()
     assert not app.exception
     assert app.radio(key="demo_result_source").value == "기존 외형 결과"
     assert app.title[0].value == "우리 사진 · 외형 점수 시연"
-    assert app.file_uploader[0].key == "appearance_demo_json"
     assert "담당자 제공 통합 결과" not in [item.value for item in app.title]
 
 
 @requires_file_uploader
+def test_default_source_uses_appearance_uploader_key():
+    app = AppTest.from_string(SCRIPT).run()
+    assert app.file_uploader[0].key == "appearance_demo_json"
+
+
 def test_provided_screen_without_upload_does_not_show_existing_statistics():
     app = provided_app()
     assert not app.exception
-    assert app.file_uploader[0].key == "provided_demo_json"
     assert app.title[0].value == "우리 사진 · 담당자 제공 통합 결과"
     assert not app.dataframe and not app.get("vega_lite_chart")
     text = visible_text(app)
     assert "각도 변화와 다른 라벨 정면" not in text
     assert "YuNet" not in text
+
+
+@requires_file_uploader
+def test_provided_screen_uses_provided_uploader_key():
+    app = provided_app()
+    assert app.file_uploader[0].key == "provided_demo_json"
 
 
 @requires_file_uploader
